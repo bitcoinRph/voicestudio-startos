@@ -5,7 +5,7 @@ description: Designs a new VoiceStudio voice profile from a text description (ge
 
 # Voice design
 
-Design is a keyword mapper over a fixed vocabulary: gender, age, pitch, whisper style, English accents, Chinese dialects. Words outside it (raspy, warm) are reported as `unmatched` and have no effect.
+Design is a keyword mapper over a fixed vocabulary: gender, age, pitch, whisper style, English accents, Chinese dialects. Words outside it (raspy, gravelly) are reported as `unmatched` and have no effect.
 
 ## 1. Dry run (saves nothing)
 
@@ -14,11 +14,11 @@ curl -sS --fail-with-body "$VOICESTUDIO_URL/design/describe" -H "Authorization: 
   -H 'Content-Type: application/json' -d '{"description":"elderly British woman, low pitch"}'
 ```
 
-Response: `attrs`, `instruct` (e.g. `female, elderly, low pitch, british accent`), `matched`, `unmatched`. Description max 2000 chars. If `matched` is empty the design is refused (MCP `design_voice` refuses too): rephrase with supported words. Tell the user which words were unmatched.
+Response: `attrs`, `instruct` (e.g. `female, elderly, low pitch, british accent`), `matched`, `unmatched`. Description max 2000 chars. MCP `describe_voice(description)` returns the same mapping. If `matched` is empty, MCP `design_voice` refuses the design, and the REST call in step 2 would save a neutral voice: do not create it; rephrase with supported words. Tell the user which words were unmatched.
 
 ## 2. Create
 
-MCP: `design_voice(name, description, language)` returns `{profile_id,name,kind,attrs,unmatched}`. REST:
+MCP: `design_voice(name, description, language="Auto")` returns `{profile_id,name,kind,attrs,unmatched}`. REST:
 
 ```sh
 curl -sS --fail-with-body "$VOICESTUDIO_URL/profiles" -H "Authorization: Bearer $VOICESTUDIO_API_KEY" \

@@ -15,23 +15,23 @@ curl -sS --fail-with-body "$VOICESTUDIO_URL/v1/audio/speech" \
   -d '{"model":"omnivoice","voice":"<profile id or name>","input":"Hello world","response_format":"wav","language":"en"}' -o out.wav
 ```
 
-`response_format`: mp3 (default), opus, aac, flac, wav, pcm (24 kHz s16le). mp3/opus/aac need ffmpeg on the server. Also: `speed` 0.25-4, `instructions`, `seed`. Language is not taken from the profile on this route; send `language`. Returns audio bytes only: no id, nothing saved server-side.
+`response_format`: mp3 (default), opus, aac, flac, wav, pcm (24 kHz s16le mono). mp3/opus/aac need ffmpeg on the server. Also: `speed` 0.25-4, `instructions` (max 4096 chars), `seed`. `voice` accepts a profile id or a unique profile name; a name that several profiles share gives 409 `ambiguous_voice`. Language is not taken from the profile on this route; send `language`. Returns audio bytes only: no id, nothing saved server-side.
 
 ## Long text: native /generate
 
-No length limit; text is chunked and crossfaded server-side.
+The route sets no length limit; text is chunked and crossfaded server-side.
 
 ```sh
 curl -sS --fail-with-body "$VOICESTUDIO_URL/generate" -H "Authorization: Bearer $VOICESTUDIO_API_KEY" \
-  -F text=@script.txt -F profile_id=<id> -F language=en -D hdr.txt -o out.wav
+  -F 'text=<script.txt' -F profile_id=<id> -F language=en -D hdr.txt -o out.wav
 grep -i '^x-audio-id\|^x-audio-duration' hdr.txt
 ```
 
-Returns WAV only; the take id is in the `X-Audio-Id` header. Re-download later: `GET "$VOICESTUDIO_URL/audio/<id>.wav"` (also `.ogg` / `.opus`, needs ffmpeg). Only the newest 200 unstarred takes are kept: download immediately. Optional form fields: `speed`, `instruct`, `seed`, `engine`, `effect_preset` (default `broadcast`), `wav_bits`. If `-F text=@file` is used, the file content is the text.
+Returns WAV only; the take id is in the `X-Audio-Id` header. Re-download later: `GET "$VOICESTUDIO_URL/audio/<id>.wav"` (also `.mp3` / `.ogg` / `.opus`, needs ffmpeg). By default the history keeps 200 takes and prunes the oldest unstarred takes: download immediately. If you omit `language`, the saved language of the profile is used. Optional form fields: `speed`, `instruct`, `seed`, `engine`, `effect_preset` (default `broadcast`), `wav_bits` (`16` default, `24`, `32`), `paragraph_gap_ms` (0-5000, silence at blank lines), `trim_engine_silence`. `-F 'text=<file'` sends the file content as the text. Do not use `text=@file`: curl sends that as a file upload, not as a text field.
 
 ## MCP `generate_speech`
 
-Args: `text`, `language?`, `profile_id?`, `instruct?`, `speed`, `steps`, `format` (`wav`|`ogg`|`opus`). Result JSON always has `audio_id`. Output modes are server-side: `resources` (default) returns `wav_base64` inline (large; avoid for long text); `files`/`both` add `audio_url`/`output_path`. `audio_url` normally points at `127.0.0.1` and is useless remotely. Instead fetch `"$VOICESTUDIO_URL/audio/<audio_id>.wav"` with the Bearer header. `output_path` is on the server, not your machine.
+Args: `text`, `language?`, `profile_id?`, `instruct?`, `speed` (0.5-2.0, default 1.0), `steps` (default 16), `format` (`wav` default | `ogg` | `opus`), `paragraph_gap_ms` (0-5000, default 0), `trim_engine_silence` (default false). Result JSON always has `audio_id`, `generation_time_s`, `audio_duration_s`, `format`, `output_mode`. Output modes are server-side: `resources` (default) returns `wav_base64` inline (large; avoid for long text); `files`/`both` add `audio_url`/`output_path`. `ogg` and `opus` are refused in `resources` mode, so use `wav` on StartOS. `audio_url` normally points at `127.0.0.1` and is useless remotely. Instead fetch `"$VOICESTUDIO_URL/audio/<audio_id>.wav"` with the Bearer header. `output_path` is on the server, not your machine.
 
 ## Verify before reporting success
 
@@ -42,7 +42,7 @@ Args: `text`, `language?`, `profile_id?`, `instruct?`, `speed`, `steps`, `format
 ## Failures
 
 - 503 with `Retry-After` / `X-OmniVoice-Retryable: true`: model loading or engine busy. Wait that long and retry (the first call may download the model, up to ~20 min).
-- 429: GPU saturated; honour `Retry-After`.
+- 429 (`/v1/audio/speech` only): GPU queue saturated; honour `Retry-After`. `/generate` reports saturation as 503 with `Retry-After`.
 - 403 `model_licence_required`: owner's decision; see `voicestudio-connect`.
-- 400 `unsupported_response_format`: ffmpeg missing; use `wav`.
+- 400 `unsupported_response_format`: ffmpeg missing; use `wav`, `flac`, or `pcm`.
 - Long calls: set client timeouts of at least 10 minutes.

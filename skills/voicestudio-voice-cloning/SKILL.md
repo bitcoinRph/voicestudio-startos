@@ -11,7 +11,7 @@ VoiceStudio does NOT enforce consent: nothing checks it at creation or generatio
 
 ## Reference audio
 
-One speaker, clean, about 5-30 s, no music. Any audio or video container works; it must contain an audio stream (else 422; non-media gives 415). Optional `ref_text` is the exact transcript; blank triggers local ASR at save (needs an ASR model; otherwise it is transcribed later).
+One speaker, clean, about 5-30 s, no music. Any audio or video container works; it must contain an audio stream (else 422; non-media gives 415; over 128 MB gives 413). Optional `ref_text` is the exact transcript; blank triggers local ASR at save (needs an ASR model; otherwise it is transcribed later).
 
 ## Create
 
@@ -20,7 +20,7 @@ curl -sS --fail-with-body "$VOICESTUDIO_URL/profiles" -H "Authorization: Bearer 
   -F name="Narrator" -F kind=clone -F language=en -F ref_audio=@ref.wav -F ref_text="Exact words spoken."
 ```
 
-The response is the profile row; `id` is the profile id. Via MCP: `clone_voice(name, ref_audio_base64 | ref_audio_path, ref_text, instruct, language)` returns `{profile_id,name,kind}`. `ref_audio_path` only works for files inside the server's MCP base path, which a remote agent cannot reach, so use base64 (limit 200 MB) or the REST call.
+The response is the profile row; `id` is the profile id. Via MCP: `clone_voice(name, ref_audio_base64 | ref_audio_path, ref_text, instruct, language)` returns `{profile_id,name,kind}`. `ref_audio_path` only works for files inside the server's MCP base path, which a remote agent cannot reach, so use base64 or the REST call. The tool accepts up to 200 MB, but the backend refuses reference audio over 128 MB.
 
 ## Record consent (recommended)
 
