@@ -18,7 +18,7 @@ Voices, projects, dubs and history are in your backups. Downloaded models are no
 
 1. Open the **Actions** tab and run **API Key**. Copy the key.
 2. Open the **Web UI** interface and paste the key when VoiceStudio asks for it.
-3. Follow the first-run setup in the Web UI to download a voice model. The first model is several GB, so the download can take some time.
+3. Follow the first-run setup in the Web UI to download a voice model. While VoiceStudio starts, its health check shows the startup step. The first model is several GB, so the download can take some time.
 4. Before you use VoiceStudio for business, read the licence that the Web UI shows for each model. Some models allow only non-commercial use. You accept each licence yourself in the Web UI.
 
 ## Connecting AI agents
@@ -33,7 +33,11 @@ To have an agent put VoiceStudio audio into videos, install HyperFrames on the s
 
 - **API Key**: shows the key. Turn on **Generate a new key** to replace it. VoiceStudio restarts. Update every agent and app outside StartOS with the new key. Services on this server, such as HyperFrames, pick it up when they restart.
 - **Connect AI Agents**: settings for AI agents and OpenAI-compatible apps.
-- **Usage Analytics**: off by default, and VoiceStudio then sends no usage analytics. When you turn it on, the Web UI asks for your consent once.
+- **Usage Analytics**: off by default, and VoiceStudio then sends no usage analytics and no automatic failure reports. When you turn it on, the Web UI asks for your consent to each.
+
+## Requirements
+
+StartOS 0.4.3 or later, on an x86_64 server.
 
 ## Hardware
 

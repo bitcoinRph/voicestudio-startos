@@ -14,6 +14,10 @@ Keep `README.md` (technical reference for an AI support or administering agent) 
 - **The host checks need the published addresses.** `OMNIVOICE_ALLOWED_ORIGINS` and `OMNIVOICE_MCP_ALLOWED_HOSTS` come from the host's address list. A new interface that serves browser or MCP traffic on another port needs the same treatment.
 - **`utils.ts` constants and `public/credentials.json` are a contract** with dependents (HyperFrames). Changing `mainHostId`, `apiPort`, the volume name or the file shape breaks them; raise their `versionRange` if you must.
 - **`models` is deliberately not backed up.** Put nothing there that cannot be downloaded again.
+- **The container's filesystem does not survive a restart.** A path the app writes and must keep needs a mount or an environment variable that moves it onto a volume (`startos/environment.ts`). Upstream's Docker users keep such paths across restarts, so upstream does not treat them as lost.
+- **Do not make proxied requests look local.** No `FORWARDED_ALLOW_IPS`, no `OMNIVOICE_TRUST_HOST_LOOPBACK`: VoiceStudio never asks a loopback caller for the key.
+- **`/health` answers 503 while VoiceStudio starts.** Keep `startos/health.ts`; `checkWebUrl` without `accept` reports ready for any HTTP answer.
+- **Logic lives in pure functions with tests.** `startos/environment.ts` and `startos/health.ts` are covered by `test/`; run `npm run check && npm test` before you push.
 - **Agent skills** live in `skills/`. They document VoiceStudio's API as an agent reaches it through StartOS. Re-check them against the running version's `/openapi.json` when you bump upstream.
 - **x86_64 only, CPU first.** The owner's server has no GPU. The CUDA image runs on the CPU and uses an NVIDIA GPU if one is added. Upstream's ROCm and arm64 images are not built.
 - **Build in CI.** The image is about 5.5 GB compressed; `.github/workflows/startos.yml` builds it.
