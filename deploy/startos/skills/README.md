@@ -27,7 +27,7 @@ Start with `voicestudio-connect` if you have not verified the connection this se
 - `VOICESTUDIO_API_KEY`: the key from the StartOS action "API Key". It is a root credential (admin). Never print, log, echo, or paste it into files, URLs, or chat. Send it only as `Authorization: Bearer`.
 - Ready-made MCP configs: StartOS action "Connect AI Agents".
 - TLS: on another computer, trust the StartOS root CA. curl: `--cacert /path/to/root-ca.crt`. Node agents: `NODE_EXTRA_CA_CERTS=/path/to/root-ca.crt`. Never disable TLS verification (`-k`, `NODE_TLS_REJECT_UNAUTHORIZED=0`); ask the owner for the CA instead.
-- Prefer MCP when connected (`/mcp/`); use REST for everything MCP lacks (dubbing, word timestamps, long text, bindings).
+- Prefer MCP when connected (`/mcp/`); use REST for everything MCP lacks (the dubbing pipeline, word timestamps, long text, bindings).
 - Send no `Origin`, `Referer`, or `Sec-Fetch-*` headers: cross-site requests get 403. curl and Python clients send none.
 - Every curl uses `--fail-with-body` so errors are not saved as audio.
 - Cloud calls, model downloads, and licence acceptance are the owner's decisions; ask first.
