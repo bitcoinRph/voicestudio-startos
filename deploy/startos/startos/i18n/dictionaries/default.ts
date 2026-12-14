@@ -2,9 +2,9 @@ export const DEFAULT_LANG = 'en_US'
 
 const dict = {
   'Allow the analytics consent prompt': 0,
-  'Off: VoiceStudio sends no usage analytics. On: the web UI asks for consent on first run and sends content-free usage data only if you answer yes.': 1,
+  'Off: VoiceStudio sends no usage analytics and no automatic failure reports. On: the web UI asks for your consent to each, and sends content-free data only if you answer yes.': 1,
   'Usage Analytics': 2,
-  'Choose whether VoiceStudio may ask for consent to send anonymous usage analytics. Off by default.': 3,
+  'Choose whether VoiceStudio may ask for consent to send anonymous usage analytics and failure reports. Off by default.': 3,
   'Generate a new key': 4,
   'Replace the key. VoiceStudio restarts. Update every agent and app outside StartOS; services on this server pick up the new key when they restart.': 5,
   'API Key': 6,
@@ -26,6 +26,8 @@ const dict = {
   VoiceStudio: 22,
   'VoiceStudio is ready': 23,
   'VoiceStudio is not responding': 24,
+  'VoiceStudio is starting': 25,
+  'VoiceStudio failed to start': 26,
 } as const
 
 /**

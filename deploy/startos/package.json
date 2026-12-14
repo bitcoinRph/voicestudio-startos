@@ -1,7 +1,12 @@
 {
   "name": "voicestudio-startos",
+  "scripts": {
+    "check": "tsc --noEmit && node node_modules/@start9labs/start-sdk/lint.mjs && prettier --config node_modules/@start9labs/start-sdk/prettier.config.json --check startos test",
+    "test": "ncc build test/index.ts -o .test-build -q && node --test .test-build/index.js",
+    "format": "prettier --config node_modules/@start9labs/start-sdk/prettier.config.json --write startos test"
+  },
   "dependencies": {
-    "@start9labs/start-sdk": "3.1.1"
+    "@start9labs/start-sdk": "5.0.1"
   },
   "overrides": {
     "@start9labs/start-sdk": "$@start9labs/start-sdk"

@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Start9Labs/start-technologies/.github/actions/setup-build-env@e6ece9e3b7f27e8440bb291c7837bbea579c8e8a # master 2026-11-03
+      - uses: Start9Labs/start-technologies/.github/actions/setup-build-env@adbc896f215579a6e8c58d64be2356e89816013b # start-sdk/v5.0.1
 
       # start-cli signs with a workspace key found by walking up from the
       # package; a CI checkout has none, so provision a throwaway one.
@@ -55,8 +55,29 @@ jobs:
 
       - run: npm ci
 
+      # Fast gates first: types, lint, formatting, then the unit tests for
+      # the environment, the health check and the version pins. A failure
+      # here costs seconds; the image pull below costs minutes.
+      - run: npm run check
+
+      - run: npm test
+
+      # FORMAT is a no-op here: `npm run check` already failed on drift, and
+      # the build must pack the files as committed.
       - name: Build x86_64
+        env:
+          FORMAT: 'true'
         run: make x86
+
+      # The packed manifest is what a server installs: check the fields a
+      # wrong pin or SDK would change.
+      - name: Inspect the packed manifest
+        run: |
+          start-cli s9pk inspect voicestudio_x86_64.s9pk manifest \
+            | jq '{id, version, osVersion, sdkVersion, canMigrateFrom, volumes}' \
+            | tee manifest-summary.json
+          jq -e --arg v "$(node -p "require('./javascript/index.js').manifest.version")" \
+            '.id == "voicestudio" and .version == $v' manifest-summary.json
 
       - name: Checksums
         run: sha256sum *.s9pk && df -h /

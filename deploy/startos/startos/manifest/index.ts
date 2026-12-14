@@ -5,7 +5,7 @@ import { long, short } from './i18n'
 // It is the CUDA build: it runs on the CPU, and uses an NVIDIA GPU when the
 // server has one and StartOS passes it through.
 const image =
-  'ghcr.io/debpalash/voicestudio:0.5.7@sha256:65f1305c749c759d3656fed5f12623a98aff11e5f326d28bf7095cb57f3a9e0b'
+  'ghcr.io/debpalash/voicestudio:0.6.1@sha256:84ceb32078bc2f6bb74940c8452ad5affcad60ad14985464f3d99bb893046a99'
 
 export const manifest = setupManifest({
   id: 'voicestudio',

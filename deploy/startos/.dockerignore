@@ -1,3 +1,6 @@
+.git
+.gitmodules
+.startos
 node_modules
 javascript
 ncc-cache
@@ -5,3 +8,6 @@ docker-images
 *.s9pk
 startos
 assets
+skills
+test
+*.md
