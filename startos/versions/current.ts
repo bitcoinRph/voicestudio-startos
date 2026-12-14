@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '0.5.7:0',
+  version: '0.6.1:0',
   releaseNotes: {
     en_US:
-      'First StartOS release of VoiceStudio 0.5.7: web UI, REST and OpenAI-compatible API, and MCP server, protected by a generated API key that HyperFrames and other services can use.',
+      'VoiceStudio 0.6.1. The health check now shows the startup step and reports a failed startup. Engines you install and the Hugging Face mirror setting survive a restart. Services built with the current StartOS SDK can reach the MCP server.',
     es_ES:
-      'Primera versión de VoiceStudio 0.5.7 para StartOS: interfaz web, API REST compatible con OpenAI y servidor MCP, protegidos por una clave de API generada que HyperFrames y otros servicios pueden usar.',
+      'VoiceStudio 0.6.1. La comprobación de estado muestra ahora el paso de inicio e informa de un inicio fallido. Los motores que instales y el ajuste del espejo de Hugging Face se conservan tras un reinicio. Los servicios creados con el SDK actual de StartOS pueden acceder al servidor MCP.',
     de_DE:
-      'Erste StartOS-Version von VoiceStudio 0.5.7: Weboberfläche, REST- und OpenAI-kompatible API sowie MCP-Server, geschützt durch einen generierten API-Schlüssel, den HyperFrames und andere Dienste nutzen können.',
+      'VoiceStudio 0.6.1. Die Zustandsprüfung zeigt jetzt den Startschritt und meldet einen fehlgeschlagenen Start. Installierte Engines und die Einstellung für den Hugging-Face-Spiegel bleiben nach einem Neustart erhalten. Dienste, die mit dem aktuellen StartOS-SDK gebaut wurden, erreichen den MCP-Server.',
     pl_PL:
-      'Pierwsze wydanie VoiceStudio 0.5.7 dla StartOS: interfejs webowy, API REST zgodne z OpenAI i serwer MCP, chronione wygenerowanym kluczem API, którego mogą używać HyperFrames i inne usługi.',
+      'VoiceStudio 0.6.1. Kontrola stanu pokazuje teraz etap uruchamiania i zgłasza nieudane uruchomienie. Zainstalowane silniki i ustawienie serwera lustrzanego Hugging Face pozostają po restarcie. Usługi zbudowane za pomocą aktualnego SDK StartOS mogą łączyć się z serwerem MCP.',
     fr_FR:
-      "Première version de VoiceStudio 0.5.7 pour StartOS : interface web, API REST compatible OpenAI et serveur MCP, protégés par une clé d'API générée que HyperFrames et d'autres services peuvent utiliser.",
+      "VoiceStudio 0.6.1. Le contrôle d'état affiche désormais l'étape de démarrage et signale un démarrage échoué. Les moteurs installés et le réglage du miroir Hugging Face sont conservés après un redémarrage. Les services créés avec le SDK StartOS actuel peuvent joindre le serveur MCP.",
   },
   migrations: {
     up: async ({ effects }) => {},

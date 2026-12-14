@@ -8,7 +8,7 @@ const inputSpec = InputSpec.of({
   analyticsAllowed: Value.toggle({
     name: i18n('Allow the analytics consent prompt'),
     description: i18n(
-      'Off: VoiceStudio sends no usage analytics. On: the web UI asks for consent on first run and sends content-free usage data only if you answer yes.',
+      'Off: VoiceStudio sends no usage analytics and no automatic failure reports. On: the web UI asks for your consent to each, and sends content-free data only if you answer yes.',
     ),
     default: false,
   }),
@@ -20,7 +20,7 @@ export const analytics = sdk.Action.withInput(
   async ({ effects }) => ({
     name: i18n('Usage Analytics'),
     description: i18n(
-      'Choose whether VoiceStudio may ask for consent to send anonymous usage analytics. Off by default.',
+      'Choose whether VoiceStudio may ask for consent to send anonymous usage analytics and failure reports. Off by default.',
     ),
     warning: null,
     allowedStatuses: 'any',
