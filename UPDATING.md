@@ -2,6 +2,15 @@
 
 The package wraps upstream's published images. To move to a new VoiceStudio release `X.Y.Z`:
 
+Before you start, fast-forward this fork's `main` to the upstream release tag, then branch from it:
+
+```sh
+git fetch https://github.com/debpalash/VoiceStudio.git tag vX.Y.Z
+git merge-base --is-ancestor origin/main vX.Y.Z && git push origin 'vX.Y.Z^{commit}:refs/heads/main'
+```
+
+A pull request against an old `main` carries every upstream change since that version. Upstream's workflows then run against changes the package did not make (code scanning, Microsoft Store packaging, the identity gate), and some cannot pass in a fork.
+
 1. Confirm the release images exist and get their index digests:
 
    ```sh
