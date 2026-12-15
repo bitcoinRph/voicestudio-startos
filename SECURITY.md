@@ -1,6 +1,6 @@
 # Security Policy
 
-This policy covers the VoiceStudio StartOS package: the code in `deploy/startos/`, and how it configures and runs VoiceStudio. A vulnerability in VoiceStudio itself belongs with its upstream project; follow [upstream's security policy](https://github.com/debpalash/VoiceStudio/security/policy).
+This policy covers the VoiceStudio StartOS package: the code in this repository, and how it configures and runs VoiceStudio. A vulnerability in VoiceStudio itself belongs with its upstream project; follow [upstream's security policy](https://github.com/debpalash/VoiceStudio/security/policy).
 
 ## Reporting a vulnerability
 

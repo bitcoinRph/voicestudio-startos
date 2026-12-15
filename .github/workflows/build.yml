@@ -1,0 +1,87 @@
+name: Build
+
+# Builds the StartOS .s9pk. The package wraps the image that upstream
+# VoiceStudio publishes, so the build pulls that image and packs it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths-ignore: ['*.md', 'skills/**']
+  push:
+    branches: ['package']
+    paths-ignore: ['*.md', 'skills/**']
+
+permissions: {}
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: ubuntu-22.04
+    steps:
+      # The image is about 5.5 GB compressed. It is unpacked, then packed
+      # again into the s9pk. Reclaim what this job never uses before anything
+      # is installed.
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift \
+            /usr/local/share/boost /usr/local/lib/node_modules
+          sudo docker image prune --all --force
+          sudo apt-get clean
+          df -h /
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The commit of the start-sdk/v5.0.1 tag: keep it equal to the SDK in package.json.
+      - uses: Start9Labs/start-technologies/.github/actions/setup-build-env@adbc896f215579a6e8c58d64be2356e89816013b # v5.0.1
+
+      # start-cli signs with a workspace key found by walking up from the
+      # package; a CI checkout has none, so provision a throwaway one.
+      - name: Provision a workspace signing key
+        run: |
+          start-cli init-key
+          mkdir -p ../.startos
+          cp ~/.startos/id.key.pem ../.startos/build.key.pem
+
+      - run: npm ci
+
+      # Fast gates first: types, lint, formatting, then the unit tests for
+      # the environment, the health check and the version pins. A failure
+      # here costs seconds; the image pull below costs minutes.
+      - run: npm run check
+
+      - run: npm test
+
+      # FORMAT is a no-op here: `npm run check` already failed on drift, and
+      # the build must pack the files as committed.
+      - name: Build x86_64
+        env:
+          FORMAT: 'true'
+        run: make x86
+
+      # The packed manifest is what a server installs: check the fields a
+      # wrong pin or SDK would change.
+      - name: Inspect the packed manifest
+        run: |
+          start-cli s9pk inspect voicestudio_x86_64.s9pk manifest \
+            | jq '{id, version, osVersion, sdkVersion, canMigrateFrom, volumes}' \
+            | tee manifest-summary.json
+          jq -e --arg v "$(node -p "require('./javascript/index.js').manifest.version")" \
+            '.id == "voicestudio" and .version == $v' manifest-summary.json
+
+      - name: Checksums
+        run: sha256sum *.s9pk && df -h /
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voicestudio_x86_64
+          path: '*.s9pk'
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

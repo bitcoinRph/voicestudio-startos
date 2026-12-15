@@ -141,5 +141,5 @@ actions: [api-key, connect-agents, analytics]
 health: GET /health   # 503 {status: starting} until ready, then 200 {status: ok}
 requires: { startos: ">=0.4.3", sdk: "5.0.1" }
 upstream_version: 0.6.1
-agent_skills: deploy/startos/skills/
+agent_skills: skills/
 ```
