@@ -22,9 +22,14 @@ test('the package version is the pinned upstream release', () => {
 })
 
 test('the built manifest keeps the contract dependents rely on', () => {
-  assert.equal(manifest.version, '0.6.1:1')
+  assert.equal(manifest.version, '0.6.1:2')
   assert.equal(manifest.id, 'voicestudio')
-  assert.deepEqual([...manifest.volumes].sort(), ['main', 'models', 'public'])
+  assert.deepEqual([...manifest.volumes].sort(), [
+    'egress',
+    'main',
+    'models',
+    'public',
+  ])
   assert.deepEqual(manifest.images.voicestudio.arch, ['x86_64'])
 })
 

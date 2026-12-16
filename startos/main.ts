@@ -1,4 +1,11 @@
 import {
+  egressAssetsDir,
+  egressRunDir,
+  jailCommand,
+  proxyCommand,
+  proxyProbeCommand,
+} from './egress'
+import {
   buildEnvironment,
   decodeAddresses,
   encodeAddresses,
@@ -65,22 +72,66 @@ export const main = sdk.setupMain(async ({ effects }) => {
         subpath: null,
         mountpoint: modelsDir,
         readonly: false,
+      })
+      .mountVolume({
+        volume: sdk.volumes.egress,
+        subpath: null,
+        mountpoint: egressRunDir,
+        readonly: true,
+      })
+      .mountAssets({
+        subpath: 'egress',
+        mountpoint: egressAssetsDir,
+        type: 'directory',
       }),
     'voicestudio-sub',
   )
 
-  return sdk.Daemons.of(effects).addDaemon('primary', {
-    subcontainer,
-    exec: { command: sdk.useEntrypoint(), env },
-    ready: {
-      display: i18n('VoiceStudio'),
-      // The first start creates the database and loads Python; it can take
-      // minutes on a slow disk. A failure inside this window shows as
-      // "starting"; a startup that upstream reports as failed, or one that
-      // outlasts the window, shows as a failure.
-      gracePeriod: 300_000,
-      fn: (signal) => checkHealth(signal),
-    },
-    requires: [],
-  })
+  // The only egress path: an allowlisting proxy in its own subcontainer (own
+  // PID namespace), in the service container's network namespace.
+  const proxySub = sdk.SubContainer.of(
+    effects,
+    { imageId: 'voicestudio' },
+    sdk.Mounts.of()
+      .mountVolume({
+        volume: sdk.volumes.egress,
+        subpath: null,
+        mountpoint: egressRunDir,
+        readonly: false,
+      })
+      .mountAssets({
+        subpath: 'egress',
+        mountpoint: egressAssetsDir,
+        type: 'directory',
+      }),
+    'egress-proxy-sub',
+  )
+
+  return sdk.Daemons.of(effects)
+    .addDaemon('egress-proxy', {
+      subcontainer: proxySub,
+      exec: { command: proxyCommand() },
+      ready: {
+        display: null,
+        fn: () =>
+          sdk.healthCheck.runHealthScript(proxyProbeCommand(), proxySub),
+      },
+      requires: [],
+    })
+    .addDaemon('primary', {
+      subcontainer,
+      // netjail.py moves VoiceStudio into a network namespace with loopback
+      // only; it refuses to start the app unless that namespace has no route.
+      exec: { command: jailCommand(), env },
+      ready: {
+        display: i18n('VoiceStudio'),
+        // The first start creates the database and loads Python; it can take
+        // minutes on a slow disk. A failure inside this window shows as
+        // "starting"; a startup that upstream reports as failed, or one that
+        // outlasts the window, shows as a failure.
+        gracePeriod: 300_000,
+        fn: (signal) => checkHealth(signal),
+      },
+      requires: ['egress-proxy'],
+    })
 })

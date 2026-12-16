@@ -7,3 +7,4 @@ docker-images
 javascript
 ncc-cache
 .test-build
+__pycache__/

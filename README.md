@@ -28,7 +28,7 @@ Technical reference for the StartOS package of [VoiceStudio](https://github.com/
 - Upstream's image is used unchanged, pinned by release tag and index digest in `startos/manifest/index.ts` and passed to `Dockerfile` as the `IMAGE` build arg. Current pin: `0.6.1`, the same digest as upstream's `:stable`.
 - Built with `@start9labs/start-sdk` 5.0.1. The package requires StartOS 0.4.3 or later.
 - It runs on the CPU. With `hardwareAcceleration: true` and `nvidiaContainer: true`, it uses an NVIDIA GPU when the server has one and StartOS passes it through.
-- Entrypoint: upstream's (`python3 backend/docker_entrypoint.py`, which execs uvicorn on `0.0.0.0:3900`). Runs as root, as upstream does.
+- The package runs `assets/egress/netjail.py` before the unchanged upstream entrypoint (`python3 backend/docker_entrypoint.py`). It binds the inbound port, puts the app in a loopback-only network namespace, drops escape capabilities, and refuses to start if the jail cannot be made. A separate package daemon proxies only allowed Hugging Face HTTPS traffic. Both use the pinned upstream image; no image layer or app source is changed.
 - Only x86_64 is built. Upstream's aarch64 image is an NVIDIA-only build, and its ROCm image targets AMD GPUs; add them back as variants if a server needs them.
 
 ## Volume and Data Layout
@@ -40,8 +40,9 @@ Technical reference for the StartOS package of [VoiceStudio](https://github.com/
 | `main`   | not mounted (root)    | `store.json`                                                                                 | yes       |
 | `models` | `/models`             | `huggingface/` (`HF_HOME`, incl. HF token), `engines/` (`OMNIVOICE_ENGINES_DIR`), `uv/python/` (`UV_PYTHON_INSTALL_DIR`: the interpreters engine environments link to), `torch/`, `cache/` (`XDG_CACHE_HOME`, `UV_CACHE_DIR`, CUDA JIT cache) | no |
 | `public` | not mounted           | `credentials.json`, read by dependent services                                               | yes       |
+| `egress` | `/run/voicestudio-egress` (read-only in app, writable in proxy) | runtime proxy Unix socket | no |
 
-The container's own filesystem is rebuilt on every start. Every path that must survive a restart is on one of these mounts; `test/environment.test.ts` pins that.
+The egress socket is not exposed through the app's writable `models` mount. The container's own filesystem is rebuilt on every start. Paths that must survive are on mounted volumes; `test/environment.test.ts` pins them.
 
 ## File Models
 
@@ -87,13 +88,13 @@ Environment set by `startos/main.ts`:
 
 `startos/environment.ts` builds this environment as a pure function. The address list is read with `.const()`, so adding or removing a domain or Tor address restarts VoiceStudio once.
 
-The StartOS proxy connects to the container from the bridge, so VoiceStudio sees every remote client as a non-loopback caller and asks for the key. The package does not set `FORWARDED_ALLOW_IPS` or `OMNIVOICE_TRUST_HOST_LOOPBACK`: either one could let a proxied request count as local. VoiceStudio reads the proxy's `X-Forwarded-Proto: https` only to mark its session cookie `Secure`.
+The StartOS proxy connects to the package listener from the bridge. The jail relays that traffic to the app from `127.0.0.2`, which VoiceStudio does **not** exempt from its API-key check. The original client IP is not preserved. Do not set `FORWARDED_ALLOW_IPS` or `OMNIVOICE_TRUST_HOST_LOOPBACK`. VoiceStudio uses `X-Forwarded-Proto: https` only to mark its session cookie `Secure`.
 
-Outbound: VoiceStudio downloads models from Hugging Face, ffmpeg helpers and engine packages when the owner installs them, plus the update and gallery calls upstream documents. Dubbing translation defaults to Google unless the caller chooses a local provider (Argos, NLLB).
+### Outbound domain policy
 
-### Domain-policy limitation: installation blocker
+VoiceStudio runs in a separate network namespace with only loopback. If the namespace or capability drop fails, the app does not start. Its only egress path is a Unix socket to a separate allowlisting proxy daemon. The proxy accepts HTTPS `CONNECT` to `huggingface.co` or `hf.co` and their subdomains on port 443, rejects all other names, methods, ports and IP literals **before DNS**, and rejects private resolved addresses. Raw socket probes, saved endpoint settings, redirects to other hosts and attempts to bypass the proxy have no route. The package's defaults still point to official Hugging Face, but the jail—not those defaults—enforces this domain boundary.
 
-The package sets the official Hugging Face endpoint and disables automatic mirror selection. **This is not an egress/domain ban.** Upstream v0.6.1 still probes `hf-mirror.com` in `backend/api/routers/setup/wizard.py` when the official endpoint is unreachable, even in manual mode. `backend/core/user_env.py` can override `HF_ENDPOINT` from saved settings, and `PUT /hf-mirror` can choose a different endpoint during the session. The unchanged upstream image therefore cannot guarantee zero traffic to excluded platforms. Do not install or start this build on a server that prohibits those domains until upstream provides an enforced policy or separately approved network egress enforcement is verified. Disabling automatic selection alone does not satisfy that policy. No model download, licence acceptance, or live-server validation is implied by the package tests.
+The restriction has costs: upstream's setup wizard may warn that the network is offline because its raw TCP probe cannot use a proxy. Downloads via the Hugging Face client can work despite that warning. Optional engine installation from PyPI, GitHub or PyTorch; cloud LLM and translation providers; dubbing from arbitrary URLs; and other remote features do not work unless their hosts are explicitly reviewed and added in a later package revision. The proxy checks the requested hostname, not the contents of encrypted Hugging Face traffic. This change has passed local namespace and policy tests, **not** a native StartOS install/upgrade and end-to-end model test; do not publish or install this candidate on a restricted server until that acceptance is complete.
 
 ## Installation and First-Run Flow
 

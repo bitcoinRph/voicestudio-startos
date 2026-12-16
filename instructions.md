@@ -35,9 +35,11 @@ To have an agent put VoiceStudio audio into videos, install HyperFrames on the s
 - **Connect AI Agents**: settings for AI agents and OpenAI-compatible apps.
 - **Usage Analytics**: off by default, and VoiceStudio then sends no usage analytics and no automatic failure reports. When you turn it on, the Web UI asks for your consent to each.
 
-## Hugging Face endpoint and domain-policy warning
+## Outbound network policy
 
-The package defaults to official `https://huggingface.co` and disables automatic community-mirror selection. This is **not a domain block**: upstream v0.6.1 still probes `hf-mirror.com` if the official endpoint fails, and its settings can override the endpoint. If your server forbids that domain or other excluded platforms, **do not install or start this build** until an enforced policy is available and verified. Do not select a community/custom mirror. No model licence is automatically accepted; each is your decision in the Web UI.
+This package runs VoiceStudio in an isolated network with a proxy that permits only HTTPS connections to Hugging Face (`huggingface.co` and `hf.co`). Direct connections, community mirrors, cloud providers and other sites are blocked. If the isolation cannot start, VoiceStudio will not start either. The setup wizard may say the network is offline because its raw probe cannot use the proxy; model downloads through Hugging Face can still work.
+
+This also means optional engine installs from GitHub/PyPI, cloud translation, and dubbing from a web link will not work. The package has **not yet passed a real StartOS install and model test**. Do not install this candidate on a restricted server until that check is complete. No model licence is accepted for you; choose and review each model in the Web UI.
 
 ## Requirements
 
