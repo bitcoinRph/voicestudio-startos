@@ -88,7 +88,7 @@ Environment set by `startos/main.ts`:
 
 `startos/environment.ts` builds this environment as a pure function. The address list is read with `.const()`, so adding or removing a domain or Tor address restarts VoiceStudio once.
 
-The StartOS proxy connects to the package listener from the bridge. The jail relays that traffic to the app from `127.0.0.2`, which VoiceStudio does **not** exempt from its API-key check. The original client IP is not preserved. Do not set `FORWARDED_ALLOW_IPS` or `OMNIVOICE_TRUST_HOST_LOOPBACK`. VoiceStudio uses `X-Forwarded-Proto: https` only to mark its session cookie `Secure`.
+The StartOS proxy connects to the package listener from the bridge. The jail relays that traffic to the app from `127.0.0.2`, which VoiceStudio does **not** exempt from its API-key check. The original client IP is not preserved. Do not set `FORWARDED_ALLOW_IPS` or `OMNIVOICE_TRUST_HOST_LOOPBACK`. The relay does not time a request: VoiceStudio answers a synchronous call (`/generate`, `/v1/audio/transcriptions`, `/dub/translate`, `/dub/download`) only when the work is done, which takes minutes on a CPU. TCP keepalive drops a client that has gone away (about two minutes), a peer that stops reading is dropped after 300 s, and a connection silent both ways is closed after four hours. Outbound tunnels keep the 300 s idle limit. On a kernel without IPv6 the jail accepts the missing IPv6 tables only if IPv6 sockets cannot be made. VoiceStudio uses `X-Forwarded-Proto: https` only to mark its session cookie `Secure`.
 
 ### Outbound domain policy
 

@@ -5,6 +5,12 @@ idle timeout. Timing each direction on its own would cut a long upload,
 download, streaming response or model transfer that is quiet one way, because
 uvicorn reads a half-close as the client leaving.
 
+Two clocks, because they answer different questions. The idle timeout bounds a
+connection on which nobody has anything to say; a caller that waits minutes
+for a synchronous answer is in that state legitimately, so the caller of
+``pump`` picks it. The stall timeout bounds a peer that has stopped *reading*
+while bytes are waiting for it, which no healthy client does.
+
 Standard library only; imported by scripts run with ``python3 -I``.
 """
 
@@ -33,8 +39,15 @@ def _send_all(sock: socket.socket, data: bytes, deadline: float) -> None:
         view = view[sent:]
 
 
-def pump(a: socket.socket, b: socket.socket, idle_timeout: float) -> None:
-    """Copy both ways until both directions are idle or either side ends."""
+def pump(a: socket.socket, b: socket.socket, idle_timeout: float,
+         stall_timeout: float | None = None) -> None:
+    """Copy both ways until both directions are idle or either side ends.
+
+    ``stall_timeout`` (default: ``idle_timeout``) is how long one side may
+    refuse pending bytes before the connection is dropped.
+    """
+    if stall_timeout is None:
+        stall_timeout = idle_timeout
     for s in (a, b):
         s.setblocking(True)
         s.settimeout(None)
@@ -42,6 +55,11 @@ def pump(a: socket.socket, b: socket.socket, idle_timeout: float) -> None:
     lock = threading.Lock()
 
     def one_way(src: socket.socket, dst: socket.socket) -> None:
+        # A clean end of input is passed on as a half-close and leaves the
+        # other direction running. A stalled or broken peer ends the whole
+        # connection: the other direction would otherwise wait out the idle
+        # timeout on a connection that can no longer be answered.
+        broken = False
         try:
             while True:
                 if not select.select([src], [], [], POLL_INTERVAL)[0]:
@@ -55,13 +73,16 @@ def pump(a: socket.socket, b: socket.socket, idle_timeout: float) -> None:
                     return
                 with lock:
                     last[0] = time.monotonic()
-                _send_all(dst, data, time.monotonic() + idle_timeout)
+                _send_all(dst, data, time.monotonic() + stall_timeout)
                 with lock:
                     last[0] = time.monotonic()
         except (OSError, ValueError):
+            broken = True
             return
         finally:
-            for s, how in ((dst, socket.SHUT_WR), (src, socket.SHUT_RD)):
+            ends = (((dst, socket.SHUT_RDWR), (src, socket.SHUT_RDWR)) if broken
+                    else ((dst, socket.SHUT_WR), (src, socket.SHUT_RD)))
+            for s, how in ends:
                 try:
                     s.shutdown(how)
                 except OSError:

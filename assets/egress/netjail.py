@@ -75,6 +75,19 @@ PROBE_ADDR_V6 = ("2001:db8::1", 443, 0, 0)
 MAX_INBOUND_CLIENTS = 256
 MAX_EGRESS_RELAYS = 48  # At or below the proxy's own client limit.
 RELAY_IDLE_TIMEOUT = 300
+# Inbound requests are different from tunnels: VoiceStudio answers a
+# synchronous request (/generate, /v1/audio/transcriptions, /dub/translate,
+# /dub/download) only when the work is done, and neither side sends a byte
+# while it computes. Upstream budgets 600 s of CPU compute per generation,
+# growing with the text, after up to 1800 s in its queue (docs/performance.md,
+# OMNIVOICE_CPU_GENERATE_TIMEOUT_S and OMNIVOICE_GPU_QUEUE_TIMEOUT_S). The
+# 300 s tunnel clock cut those requests on a CPU host. A client that has gone
+# away is detected by TCP keepalive instead (about two minutes), so this
+# value is only a backstop for a connection both ends still hold open.
+INBOUND_IDLE_TIMEOUT = 4 * 60 * 60
+INBOUND_KEEPALIVE_IDLE = 60
+INBOUND_KEEPALIVE_INTERVAL = 20
+INBOUND_KEEPALIVE_PROBES = 3
 # An inbound client that sends nothing must not hold a slot for the idle
 # timeout: that would let anyone on the LAN exhaust the relay before the
 # application ever authenticates them.
@@ -143,6 +156,32 @@ def _no_route(family: int, address: tuple, allowed_errors: tuple[int, ...]) -> N
             raise JailError(f"probe {family} connected: namespace has a route")
 
 
+def ipv6_sockets_unsupported() -> bool:
+    """True only if this kernel cannot create an IPv6 socket at all."""
+    try:
+        socket.socket(socket.AF_INET6, socket.SOCK_STREAM).close()
+    except OSError as e:
+        return e.errno == errno.EAFNOSUPPORT
+    return False
+
+
+def ipv6_table(path: str) -> list[str]:
+    """Non-empty lines of an IPv6 /proc table; none on a kernel without IPv6.
+
+    A kernel built or booted without IPv6 (``ipv6.disable=1``) has no
+    /proc/self/net/if_inet6 or ipv6_route. That is as fail-closed as an empty
+    table, but only if IPv6 sockets really cannot be made: a missing table
+    beside a working IPv6 stack is not something this check can vouch for.
+    """
+    try:
+        with open(path, encoding="ascii") as f:
+            return [line for line in f if line.strip()]
+    except FileNotFoundError:
+        if not ipv6_sockets_unsupported():
+            raise JailError(f"{path} is missing but IPv6 sockets work")
+        return []
+
+
 def assert_fail_closed() -> None:
     names = interfaces()
     if "lo" not in names:
@@ -165,15 +204,15 @@ def assert_fail_closed() -> None:
                     raise JailError(f"unexpected interface address probe error: {e.errno}")
             else:
                 raise JailError(f"unexpected IPv4 address on: {name}")
-    with open("/proc/self/net/if_inet6", encoding="ascii") as f:
-        if any(line.split()[-1] != "lo" for line in f if line.strip()):
-            raise JailError("unexpected IPv6 interface address")
+    if any(line.split()[-1] != "lo"
+           for line in ipv6_table("/proc/self/net/if_inet6")):
+        raise JailError("unexpected IPv6 interface address")
     with open("/proc/self/net/route", encoding="ascii") as f:
         if any(line.split()[0] != "lo" for line in f.readlines()[1:] if line.strip()):
             raise JailError("unexpected IPv4 route")
-    with open("/proc/self/net/ipv6_route", encoding="ascii") as f:
-        if any(line.split()[-1] != "lo" for line in f if line.strip()):
-            raise JailError("unexpected IPv6 route")
+    if any(line.split()[-1] != "lo"
+           for line in ipv6_table("/proc/self/net/ipv6_route")):
+        raise JailError("unexpected IPv6 route")
     _no_route(socket.AF_INET, PROBE_ADDR, (errno.ENETUNREACH,))
     # When IPv6 is disabled, EAFNOSUPPORT is as fail-closed as no route.
     try:
@@ -261,9 +300,27 @@ def outer_listener(value: str) -> socket.socket:
     return s
 
 
-def splice(a: socket.socket, b: socket.socket) -> None:
-    """Relay both ways; only a connection idle in *both* directions times out."""
-    relay.pump(a, b, RELAY_IDLE_TIMEOUT)
+def splice(a: socket.socket, b: socket.socket,
+           idle_timeout: float | None = None) -> None:
+    """Relay both ways; only a connection idle in *both* directions times out.
+
+    The idle timeout defaults to RELAY_IDLE_TIMEOUT. A peer that stops reading
+    pending bytes is dropped after RELAY_IDLE_TIMEOUT whatever it is.
+    """
+    if idle_timeout is None:
+        idle_timeout = RELAY_IDLE_TIMEOUT
+    relay.pump(a, b, idle_timeout, RELAY_IDLE_TIMEOUT)
+
+
+def keep_alive(conn: socket.socket) -> None:
+    """Have the kernel notice a client that vanished without closing."""
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE,
+                    INBOUND_KEEPALIVE_IDLE)
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL,
+                    INBOUND_KEEPALIVE_INTERVAL)
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT,
+                    INBOUND_KEEPALIVE_PROBES)
 
 
 def relay_inbound(conn: socket.socket, app_port: int, source: str) -> None:
@@ -275,6 +332,7 @@ def relay_inbound(conn: socket.socket, app_port: int, source: str) -> None:
         if not conn.recv(1, socket.MSG_PEEK):
             conn.close()
             return
+        keep_alive(conn)
         up = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         up.settimeout(5)
         up.bind((source, 0))
@@ -284,7 +342,9 @@ def relay_inbound(conn: socket.socket, app_port: int, source: str) -> None:
             up.close()
         conn.close()
         return
-    splice(conn, up)
+    # The application decides how long an answer may take; see
+    # INBOUND_IDLE_TIMEOUT.
+    splice(conn, up, INBOUND_IDLE_TIMEOUT)
 
 
 def relay_egress(conn: socket.socket, proxy_socket: str) -> None:

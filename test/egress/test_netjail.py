@@ -28,6 +28,32 @@ CHILD = (
 )
 
 
+class Ipv6Tables(unittest.TestCase):
+    """A kernel without IPv6 has no /proc/self/net/if_inet6 or ipv6_route."""
+
+    def setUp(self):
+        self.addCleanup(setattr, netjail, "ipv6_sockets_unsupported",
+                        netjail.ipv6_sockets_unsupported)
+        self.missing = str(Path(tempfile.gettempdir()) / "no-such-ipv6-table")
+
+    def test_a_missing_table_is_empty_when_the_kernel_has_no_ipv6(self):
+        netjail.ipv6_sockets_unsupported = lambda: True
+        self.assertEqual(netjail.ipv6_table(self.missing), [])
+
+    def test_a_missing_table_beside_working_ipv6_refuses_to_start(self):
+        netjail.ipv6_sockets_unsupported = lambda: False
+        with self.assertRaises(netjail.JailError):
+            netjail.ipv6_table(self.missing)
+
+    def test_an_existing_table_is_read_whatever_the_kernel_reports(self):
+        netjail.ipv6_sockets_unsupported = lambda: True
+        with tempfile.NamedTemporaryFile("w", suffix=".table") as f:
+            f.write("fe80000000000000 02 40 20 80 eth0\n\n")
+            f.flush()
+            self.assertEqual([line.split()[-1] for line in netjail.ipv6_table(f.name)],
+                             ["eth0"])
+
+
 class NativeJailCheck(unittest.TestCase):
     def test_child_has_no_escape_caps_in_any_set(self):
         self.assertTrue(JAIL.is_file())
