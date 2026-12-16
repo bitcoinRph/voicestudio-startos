@@ -22,14 +22,14 @@ curl -sS --fail-with-body "$VOICESTUDIO_URL/v1/audio/voices" -H "Authorization: 
 | Symptom | Cause and action |
 |---|---|
 | TLS/certificate error | Trust the StartOS root CA (`--cacert`, `NODE_EXTRA_CA_CERTS`). Never disable verification. |
-| 401 `API key required` | Key missing or wrong. Ask the owner to re-copy it from the StartOS action "API Key". |
+| 401 `API key required` | Key missing or wrong. Ask the owner to use their retained key. If lost, they must copy a replacement from the masked StartOS "API Key" input before saving, then update clients. The action never returns an installed key. |
 | 403 on a POST or guarded GET | Request carried `Origin`/`Referer`/`Sec-Fetch-*`. Remove them; call from a non-browser client. |
 | Host rejected (often 4xx, e.g. 421 or 400, mostly on `/mcp/`) | The StartOS package allows exactly the addresses StartOS publishes for VoiceStudio. Use one of them (the "Connect AI Agents" action shows one), not a raw IP or port forward. A domain the owner just added is allowed once the service has restarted. |
 | Connection refused/timeout | Service stopped or wrong address; ask the owner. |
 
 ## 3. MCP
 
-Endpoint `"$VOICESTUDIO_URL/mcp/"` (keep the trailing slash), Streamable HTTP, header `Authorization: Bearer <key>`. Header `X-OmniVoice-Client-Id: <agent id>` is optional; it selects the per-agent voice. Use the config from "Connect AI Agents"; do not hand-write keys into committed files. Shapes (docs/mcp.md):
+Endpoint `"$VOICESTUDIO_URL/mcp/"` (keep the trailing slash), Streamable HTTP, header `Authorization: Bearer <key>`. Header `X-OmniVoice-Client-Id: <agent id>` is optional; it selects the per-agent voice. Use the public template from "Connect AI Agents"; the owner replaces its placeholder privately in the client. Never retrieve a key via action output or hand-write keys into committed files. Shapes (docs/mcp.md):
 
 ```toml
 # Codex ~/.codex/config.toml

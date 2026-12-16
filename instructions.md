@@ -16,14 +16,14 @@ Voices, projects, dubs and history are in your backups. Downloaded models are no
 
 ## Getting set up
 
-1. Open the **Actions** tab and run **API Key**. Copy the key.
+1. In the trusted StartOS UI, open **Actions → API Key**. Copy the proposed key from the masked input **before saving**, or enter your own strong key (32–128 letters, digits, underscores or hyphens). Save to replace the bootstrap key. The result contains no key. Opening or cancelling the form does not change the installed key.
 2. Open the **Web UI** interface and paste the key when VoiceStudio asks for it.
 3. Follow the first-run setup in the Web UI to download a voice model. While VoiceStudio starts, its health check shows the startup step. The first model is several GB, so the download can take some time.
 4. Before you use VoiceStudio for business, read the licence that the Web UI shows for each model. Some models allow only non-commercial use. You accept each licence yourself in the Web UI.
 
 ## Connecting AI agents
 
-1. Run the **Connect AI Agents** action. It shows ready-to-paste settings for Claude Code, Codex, Hermes Agent, OpenClaw and OpenAI-compatible apps. Each snippet contains your API key, so keep it private.
+1. Run **Connect AI Agents** for public settings templates for Claude Code, Codex, Hermes Agent, OpenClaw and OpenAI-compatible apps. They contain only `YOUR_VOICESTUDIO_API_KEY` placeholders, never your key. Replace the placeholder privately in your client with the key you copied before saving **API Key**. Never paste a real key into chat, shell history or logs.
 2. If the agent runs on another computer, that computer must trust your server's root certificate. Download the certificate from your StartOS system settings and add it to the computer's trust store. For Node-based agents, you can also set the `NODE_EXTRA_CA_CERTS` environment variable to the certificate file.
 3. Each agent sends its own client id (for example `claude-code`). In the Web UI you can give each agent its own voice.
 
@@ -31,9 +31,13 @@ To have an agent put VoiceStudio audio into videos, install HyperFrames on the s
 
 ## Actions
 
-- **API Key**: shows the key. Turn on **Generate a new key** to replace it. VoiceStudio restarts. Update every agent and app outside StartOS with the new key. Services on this server, such as HyperFrames, pick it up when they restart.
+- **API Key**: proposes a fresh key in a masked input with a generate button; you can also supply a key. Copy it before saving. Saving replaces the installed key and VoiceStudio restarts; the action never retrieves the old key or returns a key. Existing keys are preserved on upgrade and when opening/cancelling the form. If you still have the current key, keep using it. If you lost it, save a replacement and update every external agent/app. Same-server services such as HyperFrames pick it up when they restart. Use the trusted UI, not an agent/CLI that could log the input.
 - **Connect AI Agents**: settings for AI agents and OpenAI-compatible apps.
 - **Usage Analytics**: off by default, and VoiceStudio then sends no usage analytics and no automatic failure reports. When you turn it on, the Web UI asks for your consent to each.
+
+## Hugging Face endpoint and domain-policy warning
+
+The package defaults to official `https://huggingface.co` and disables automatic community-mirror selection. This is **not a domain block**: upstream v0.6.1 still probes `hf-mirror.com` if the official endpoint fails, and its settings can override the endpoint. If your server forbids that domain or other excluded platforms, **do not install or start this build** until an enforced policy is available and verified. Do not select a community/custom mirror. No model licence is automatically accepted; each is your decision in the Web UI.
 
 ## Requirements
 

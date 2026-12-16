@@ -56,6 +56,9 @@ export const buildEnvironment = ({
     OMNIVOICE_PORT: String(apiPort),
     OMNIVOICE_ALLOWED_ORIGINS: [desktopOrigin, ...origins].join(','),
     OMNIVOICE_MCP_ALLOWED_HOSTS: mcpHosts.join(','),
+    // Disable upstream's automatic official/community endpoint race.
+    HF_ENDPOINT: 'https://huggingface.co',
+    OMNIVOICE_HF_ENDPOINT_MODE: 'manual',
     // Re-downloadable weights and engine installs live on the `models`
     // volume, which backups skip.
     HF_HOME: `${modelsDir}/huggingface`,

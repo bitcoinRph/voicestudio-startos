@@ -32,6 +32,12 @@ test('the API key is always set, so no LAN client is unauthenticated', () => {
   assert.equal(buildEnvironment(input).OMNIVOICE_API_KEY, input.apiKey)
 })
 
+test('official Hugging Face endpoint and manual mode disable automatic mirror selection', () => {
+  const env = buildEnvironment(input)
+  assert.equal(env.HF_ENDPOINT, 'https://huggingface.co')
+  assert.equal(env.OMNIVOICE_HF_ENDPOINT_MODE, 'manual')
+})
+
 test('allowed origins keep the desktop app and list every published origin', () => {
   assert.deepEqual(
     buildEnvironment(input).OMNIVOICE_ALLOWED_ORIGINS.split(','),

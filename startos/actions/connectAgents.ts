@@ -1,10 +1,9 @@
 import { T } from '@start9labs/start-sdk'
-import { credentialsJson } from '../fileModels/credentials.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 import { apiPort, mainHostId, openAiPath } from '../utils'
 
-type Snippet = { name: string; value: string; masked: boolean }
+type Snippet = { name: string; value: string }
 
 // The address a remote agent can reach and verify best: a public domain,
 // then the .local name, then any other non-local address.
@@ -28,7 +27,7 @@ export const connectAgents = sdk.Action.withoutInput(
   async ({ effects }) => ({
     name: i18n('Connect AI Agents'),
     description: i18n(
-      'Ready-to-paste settings for Claude Code, Codex, Hermes Agent, OpenClaw and OpenAI-compatible apps.',
+      'Public settings templates for Claude Code, Codex, Hermes Agent, OpenClaw and OpenAI-compatible apps. Insert your key privately.',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -37,15 +36,14 @@ export const connectAgents = sdk.Action.withoutInput(
   }),
 
   async ({ effects }) => {
-    const key = (await credentialsJson.read((c) => c.apiKey).once()) ?? ''
     const mcpUrl = await bestUrl(effects, 'mcp')
     const apiUrl = await bestUrl(effects, 'api')
-    if (!key || !mcpUrl || !apiUrl) {
+    if (!mcpUrl || !apiUrl) {
       return {
         version: '1',
         title: i18n('Connect AI Agents'),
         message: i18n(
-          'VoiceStudio has no reachable address or API key yet. Start the service, then run this action again.',
+          'VoiceStudio has no reachable address yet. Start the service, then run this action again.',
         ),
         result: null,
       }
@@ -55,26 +53,22 @@ export const connectAgents = sdk.Action.withoutInput(
     // The client id lets VoiceStudio give each agent its own voice
     // (docs/mcp.md, "Per-agent voices").
     const snippets: Snippet[] = [
-      { name: i18n('MCP endpoint'), value: mcpUrl, masked: false },
+      { name: i18n('MCP endpoint'), value: mcpUrl },
       {
         name: i18n('OpenAI-compatible base URL'),
         value: openAiBase,
-        masked: false,
       },
       {
         name: 'Claude Code',
-        value: `claude mcp add --transport http voicestudio ${mcpUrl} --header "Authorization: Bearer ${key}" --header "X-OmniVoice-Client-Id: claude-code"`,
-        masked: true,
+        value: `claude mcp add --transport http voicestudio ${mcpUrl} --header "Authorization: Bearer YOUR_VOICESTUDIO_API_KEY" --header "X-OmniVoice-Client-Id: claude-code"`,
       },
       {
         name: 'Codex (~/.codex/config.toml)',
-        value: `[mcp_servers.voicestudio]\nurl = "${mcpUrl}"\nhttp_headers = { "Authorization" = "Bearer ${key}", "X-OmniVoice-Client-Id" = "codex-cli" }`,
-        masked: true,
+        value: `[mcp_servers.voicestudio]\nurl = "${mcpUrl}"\nhttp_headers = { "Authorization" = "Bearer YOUR_VOICESTUDIO_API_KEY", "X-OmniVoice-Client-Id" = "codex-cli" }`,
       },
       {
         name: 'Hermes Agent (~/.hermes/config.yaml)',
-        value: `mcp_servers:\n  voicestudio:\n    url: "${mcpUrl}"\n    headers:\n      Authorization: "Bearer ${key}"\n      X-OmniVoice-Client-Id: "hermes"`,
-        masked: true,
+        value: `mcp_servers:\n  voicestudio:\n    url: "${mcpUrl}"\n    headers:\n      Authorization: "Bearer YOUR_VOICESTUDIO_API_KEY"\n      X-OmniVoice-Client-Id: "hermes"`,
       },
       {
         name: 'OpenClaw (~/.openclaw/openclaw.json, mcp.servers)',
@@ -84,7 +78,7 @@ export const connectAgents = sdk.Action.withoutInput(
               url: mcpUrl,
               transport: 'streamable-http',
               headers: {
-                Authorization: `Bearer ${key}`,
+                Authorization: `Bearer YOUR_VOICESTUDIO_API_KEY`,
                 'X-OmniVoice-Client-Id': 'openclaw',
               },
             },
@@ -92,7 +86,6 @@ export const connectAgents = sdk.Action.withoutInput(
           null,
           2,
         ),
-        masked: true,
       },
     ]
 
@@ -100,7 +93,7 @@ export const connectAgents = sdk.Action.withoutInput(
       version: '1',
       title: i18n('Connect AI Agents'),
       message: i18n(
-        "Each snippet contains your API key. Agents on another computer must trust this server's root certificate (for Node-based agents, set NODE_EXTRA_CA_CERTS). See the instructions for details.",
+        "These public templates contain only YOUR_VOICESTUDIO_API_KEY placeholders. Insert the key privately in your client, never in chat or logs. Agents on another computer must trust this server's root certificate (for Node-based agents, set NODE_EXTRA_CA_CERTS).",
       ),
       result: {
         type: 'group',
@@ -109,7 +102,7 @@ export const connectAgents = sdk.Action.withoutInput(
           name: s.name,
           description: null,
           value: s.value,
-          masked: s.masked,
+          masked: false,
           copyable: true,
           qr: false,
           launchable: false,
