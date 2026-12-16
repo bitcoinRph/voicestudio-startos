@@ -21,6 +21,23 @@ Voices, projects, dubs and history are in your backups. Downloaded models are no
 3. Follow the first-run setup in the Web UI to download a voice model. While VoiceStudio starts, its health check shows the startup step. The first model is several GB, so the download can take some time.
 4. Before you use VoiceStudio for business, read the licence that the Web UI shows for each model. Some models allow only non-commercial use. You accept each licence yourself in the Web UI.
 
+## Fast speech on a CPU: PocketTTS
+
+This package includes PocketTTS, a speech engine made for servers without a GPU. On 4 CPU cores it made about 12 seconds of speech in about 8 seconds. The default engine, OmniVoice, needed about 5 seconds for each second of speech. PocketTTS speaks English, French, German, Portuguese, Italian and Spanish. Its model licence (CC-BY-4.0) allows commercial use. The OmniVoice model allows only non-commercial use.
+
+1. In the Web UI, open the **Model Catalogue** and find **PocketTTS**.
+2. Read its licence and conditions. If you agree, accept them.
+3. Open **Settings → Engines** and select **PocketTTS** as the speech engine.
+
+PocketTTS then speaks with a built-in voice for each language. You need no account for this.
+
+To clone a voice with PocketTTS, two more steps are necessary:
+
+1. Sign in at `huggingface.co/kyutai/pocket-tts` and accept the access agreement there.
+2. Create a Hugging Face token and save it in the Web UI settings.
+
+PocketTTS cannot design a voice from a description. Use OmniVoice for that.
+
 ## Connecting AI agents
 
 1. Run **Connect AI Agents** for public settings templates for Claude Code, Codex, Hermes Agent, OpenClaw and OpenAI-compatible apps. They contain only `YOUR_VOICESTUDIO_API_KEY` placeholders, never your key. Replace the placeholder privately in your client with the key you copied before saving **API Key**. Never paste a real key into chat, shell history or logs.
@@ -41,7 +58,7 @@ This package runs VoiceStudio in an isolated network with a proxy that admits on
 
 This keeps VoiceStudio's own settings and probes inside the boundary. It does not contain VoiceStudio if VoiceStudio itself is broken into: the app runs as root in its own container and can rewrite the files that start it, so code running inside it could get out. Guard the API key and who can reach the interface, and treat that as the real boundary.
 
-This also means optional engine installs from GitHub/PyPI, cloud translation, and dubbing from a web link will not work. The package has **not yet passed a real StartOS install and model test**. Do not install this candidate on a restricted server until that check is complete. No model licence is accepted for you; choose and review each model in the Web UI.
+This also means optional engine installs from GitHub/PyPI (PocketTTS is already included), cloud translation, and dubbing from a web link will not work. The package has **not yet passed a real StartOS install and model test**. Do not install this candidate on a restricted server until that check is complete. No model licence is accepted for you; choose and review each model in the Web UI.
 
 ## Requirements
 
@@ -49,4 +66,4 @@ StartOS 0.4.3 or later, on an x86_64 server.
 
 ## Hardware
 
-VoiceStudio runs on the CPU. On a CPU, transcription and short narration are practical. Long narration and dubbing are slow: a GPU is often 10 to 50 times faster. If you add an NVIDIA GPU to your server, VoiceStudio uses it automatically.
+VoiceStudio runs on the CPU. With PocketTTS, narration is faster than real time on 4 CPU cores and uses about 3 GB of memory. Transcription is also practical on a CPU. With OmniVoice, long narration and dubbing are slow on a CPU: a GPU is often 10 to 50 times faster. If you add an NVIDIA GPU to your server, VoiceStudio uses it automatically.

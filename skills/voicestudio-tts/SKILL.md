@@ -7,6 +7,20 @@ description: Generates speech with VoiceStudio on StartOS via the OpenAI-compati
 
 Needs a verified connection (`voicestudio-connect`). Pick a voice id first: `GET /v1/audio/voices` (use a `type:"profile"` entry's `id`) or `GET /profiles`. Do not invent ids: an unknown `profile_id` on `/generate` silently falls back to a generic voice, so confirm with `GET /profiles/<id>`.
 
+## Engine on a CPU server
+
+This package runs on a CPU. Check the engine before a long job: `GET /engines/tts` gives `active` and, per backend, `id`, `available`, `reason`.
+
+| Engine id | CPU time per second of speech (4 vCPU) | Languages | Weights licence |
+| --------- | -------------------------------------- | --------- | --------------- |
+| `pockettts` | about 0.7 s | en, fr, de, pt, it, es | CC-BY-4.0, commercial use allowed |
+| `omnivoice` (default) | about 4.7 s | 600+ | non-commercial |
+
+- To use PocketTTS for one request, add `-F engine=pockettts` to `/generate`. To use it everywhere, the owner selects it in the Web UI.
+- 400 `TTS engine 'pockettts' is not available: PocketTTS license not accepted`: the owner must accept the licence in the Web UI (Model Catalogue → PocketTTS). Tell the owner; do not accept it yourself.
+- Without `profile_id`, PocketTTS speaks its built-in voice for the language. With a cloned profile it needs gated weights; the failure text names the two owner steps (access agreement at `huggingface.co/kyutai/pocket-tts`, Hugging Face token in the Web UI). The built-in voice works without them.
+- PocketTTS refuses a language outside its six, and it cannot do Voice Design. For another of its six languages, translate the script yourself and send `language`.
+
 ## Short text (<= 4096 chars): OpenAI route
 
 ```sh

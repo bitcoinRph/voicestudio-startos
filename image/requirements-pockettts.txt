@@ -1,0 +1,9 @@
+# PocketTTS (Kyutai): the CPU speech engine this package adds to upstream's
+# image. Versions and wheel hashes are the ones upstream's own uv.lock
+# resolves for its optional `pockettts` extra at the pinned release tag.
+# Everything else PocketTTS needs is already in the image; the build installs
+# these two wheels with --no-deps and image/check_pockettts.py proves that.
+pocket-tts==2.1.0 \
+    --hash=sha256:7b8f01d3e52aa7df84887b711994586bdc875e024a8b40a15f757feeeb29f752
+beartype==0.22.9 \
+    --hash=sha256:d16c9bbc61ea14637596c5f6fbff2ee99cbe3573e46a716401734ef50c3060c2

@@ -7,6 +7,7 @@ Technical reference for the StartOS package of [VoiceStudio](https://github.com/
 ## Table of Contents
 
 - [Image and Container Runtime](#image-and-container-runtime)
+- [Speech Engines on a CPU](#speech-engines-on-a-cpu)
 - [Volume and Data Layout](#volume-and-data-layout)
 - [File Models](#file-models)
 - [Dependencies](#dependencies)
@@ -23,13 +24,31 @@ Technical reference for the StartOS package of [VoiceStudio](https://github.com/
 
 | Arch   | Image                                                                     |
 | ------ | ------------------------------------------------------------------------- |
-| x86_64 | `ghcr.io/debpalash/voicestudio:<version>` (upstream's CUDA build)         |
+| x86_64 | `ghcr.io/debpalash/voicestudio:<version>` (upstream's CUDA build) plus the PocketTTS layer |
 
-- Upstream's image is used unchanged, pinned by release tag and index digest in `startos/manifest/index.ts` and passed to `Dockerfile` as the `IMAGE` build arg. Current pin: `0.6.1`, the same digest as upstream's `:stable`.
+- Upstream's image is pinned by release tag and index digest in `startos/manifest/index.ts` and passed to `Dockerfile` as the `IMAGE` build arg. Current pin: `0.6.1`, the same digest as upstream's `:stable`.
+- `Dockerfile` adds one layer: the two wheels in `image/requirements-pockettts.txt` (`pocket-tts` and `beartype`), installed with `--no-deps --require-hashes`. The versions and hashes are the ones upstream's `uv.lock` resolves for its `pockettts` extra. Nothing upstream installed is replaced and no app file is changed. `image/check_pockettts.py` runs in the same layer and fails the build if the image does not hold every requirement PocketTTS declares.
 - Built with `@start9labs/start-sdk` 5.0.1. The package requires StartOS 0.4.3 or later.
 - It runs on the CPU. With `hardwareAcceleration: true` and `nvidiaContainer: true`, it uses an NVIDIA GPU when the server has one and StartOS passes it through.
-- The package runs `assets/egress/netjail.py` before the unchanged upstream entrypoint (`python3 backend/docker_entrypoint.py`). It binds the inbound port, puts the app in a loopback-only network namespace, drops escape capabilities, and refuses to start if the jail cannot be made. A separate package daemon proxies only allowed Hugging Face HTTPS traffic. Both use the pinned upstream image; no image layer or app source is changed.
+- The package runs `assets/egress/netjail.py` before the unchanged upstream entrypoint (`python3 backend/docker_entrypoint.py`). It binds the inbound port, puts the app in a loopback-only network namespace, drops escape capabilities, and refuses to start if the jail cannot be made. A separate package daemon proxies only allowed Hugging Face HTTPS traffic. Both run from the same image; no app source is changed.
 - Only x86_64 is built. Upstream's aarch64 image is an NVIDIA-only build, and its ROCm image targets AMD GPUs; add them back as variants if a server needs them.
+
+## Speech Engines on a CPU
+
+The server this package targets has no GPU. Two engines in the image can clone a voice there:
+
+| Engine (`engine` id) | CPU time per second of speech | RAM in use | Languages | Weights licence | Needs |
+| -------------------- | ----------------------------- | ---------- | --------- | --------------- | ----- |
+| PocketTTS (`pockettts`) | about 0.6–0.7 s | about 2.7 GB (app and engine process) | en, fr, de, pt, it, es | CC-BY-4.0 (commercial use allowed) | licence accepted in the Web UI; a Hugging Face token only for cloning |
+| OmniVoice (`omnivoice`, upstream's default) | about 4.7 s at 16 steps | about 4 GB | 600+ | non-commercial (VoiceStudio's licence registry) | weights download (2.4 GB) and licence accepted in the Web UI |
+
+The times were measured on 4 vCPUs (Xeon, 2.3 GHz) with about 30 seconds of speech. PocketTTS was also measured through this version's real backend (`POST /generate`: 11.8 s of speech in 8.4 s; the first call, which downloads the model, took 16.6 s). They were **not** measured on a StartOS server; a slower CPU takes longer.
+
+- PocketTTS runs as a child process of the app (upstream's sidecar protocol), so it is inside the egress jail. It downloads only from Hugging Face (`kyutai/pocket-tts-without-voice-cloning`, `kyutai/tts-voices`, and for cloning the gated `kyutai/pocket-tts`), into `HF_HOME` on the `models` volume.
+- Without a reference clip it speaks a built-in voice (one per language) and needs no Hugging Face account. With a voice profile it clones, which needs the gated weights: the owner accepts the access agreement at `huggingface.co/kyutai/pocket-tts` and saves a Hugging Face token in the Web UI. Without them the request fails with upstream's message that names both steps.
+- PocketTTS does not do Voice Design. A language outside its six fails with a clear error; it does not fall back to English.
+- Until the owner accepts the PocketTTS licence in the Web UI (Model Catalogue), `GET /engines/tts` lists it with `available: false` and every request that names it answers 400. The package accepts no licence.
+- Engine choice: the owner selects the engine in the Web UI (stored in `prefs.json` on `main`), or a client sends `engine=pockettts` on `POST /generate` for one request. The package does not set `OMNIVOICE_TTS_BACKEND`: an environment pin would override the Web UI.
 
 ## Volume and Data Layout
 
@@ -140,7 +159,8 @@ None. The key is generated, so nothing blocks the first start.
 - Desktop-only features (native file pickers, global shortcuts, desktop runtime management, sidecar engine installs that upstream marks desktop-only) are unavailable, as in upstream's Docker image.
 - The API key is upstream's single root credential; dependents receive the same key. There is no consumption-only key.
 - MCP `audio_url` (files mode) points at `127.0.0.1`; the package keeps upstream's default `resources` output mode. Remote agents should download `GET /audio/<audio_id>.wav` from the REST interface.
-- Some model weights are licensed for non-commercial use only (VoiceStudio shows and records the licence per model). The owner decides; the package accepts nothing on their behalf.
+- Some model weights are licensed for non-commercial use only (VoiceStudio shows and records the licence per model): OmniVoice and NLLB among them. PocketTTS's weights are CC-BY-4.0. The owner decides; the package accepts nothing on their behalf.
+- Upstream's other optional engines are not in the image. Their in-app installers are desktop-only, and the egress jail blocks PyPI and GitHub.
 
 ## Quick Reference for AI Consumers
 
@@ -157,5 +177,6 @@ actions: [api-key, connect-agents, analytics]
 health: GET /health   # 503 {status: starting} until ready, then 200 {status: ok}
 requires: { startos: ">=0.4.3", sdk: "5.0.1" }
 upstream_version: 0.6.1
+cpu_speech_engine: pockettts   # built in; owner accepts its licence in the Web UI; `engine=pockettts` on POST /generate
 agent_skills: skills/
 ```
