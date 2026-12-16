@@ -39,6 +39,8 @@ To have an agent put VoiceStudio audio into videos, install HyperFrames on the s
 
 This package runs VoiceStudio in an isolated network with a proxy that admits only HTTPS requests naming Hugging Face (`huggingface.co` and `hf.co`) in both the tunnel and TLS handshake. Direct connections, community mirrors, cloud providers and other named sites are blocked. **It does not check the contents of encrypted traffic or who published a file on Hugging Face**, so it is not a content-provenance guarantee. If the isolation cannot start, VoiceStudio will not start either. The setup wizard may say the network is offline because its raw probe cannot use the proxy; model downloads through Hugging Face can still work.
 
+This keeps VoiceStudio's own settings and probes inside the boundary. It is not a guard against a tampered VoiceStudio image: the app runs as root in its own container and could rewrite the files that start it. What protects you there is the exact upstream image this package pins, and the review of each version bump.
+
 This also means optional engine installs from GitHub/PyPI, cloud translation, and dubbing from a web link will not work. The package has **not yet passed a real StartOS install and model test**. Do not install this candidate on a restricted server until that check is complete. No model licence is accepted for you; choose and review each model in the Web UI.
 
 ## Requirements

@@ -22,6 +22,7 @@ guarantee.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import ipaddress
 import json
 import os
@@ -43,6 +44,17 @@ MAX_TLS_HELLO = 65536  # Includes the four-byte handshake header.
 MAX_TLS_BUFFER = 131072  # Also bounds record overhead under fragmentation.
 IDLE_TIMEOUT = 300.0
 MAX_CLIENTS = 64
+# Encrypted/Encrypted-draft ClientHello and the legacy ESNI codepoint: the
+# real server name would then be hidden from this check.
+ENCRYPTED_HELLO_EXTENSIONS = frozenset(range(0xfe08, 0xfe0e)) | {0xffce}
+PR_SET_DUMPABLE = 4
+PR_GET_DUMPABLE = 3
+PR_CAPBSET_DROP = 24
+PR_CAPBSET_READ = 23
+PR_SET_NO_NEW_PRIVS = 38
+PR_CAP_AMBIENT = 47
+PR_CAP_AMBIENT_CLEAR_ALL = 4
+_LINUX_CAPABILITY_VERSION_3 = 0x20080522
 
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 _REQUEST_LINE = re.compile(r"^([A-Z]{1,16}) (\S{1,300}) HTTP/1\.[01]$")
@@ -139,8 +151,13 @@ def decide(method: str, host: str | None, port: int | None, allow: tuple[str, ..
 
 
 def resolve_global(name: str, port: int):
-    """Resolve ``name``; every address must be globally routable."""
-    infos = resolve(name, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    """Resolve ``name``; every address must be globally routable.
+
+    The name is resolved fully qualified (trailing dot) so the resolver cannot
+    append a search domain and answer for a different zone.
+    """
+    infos = resolve(name + ".", port, type=socket.SOCK_STREAM,
+                    proto=socket.IPPROTO_TCP)
     addrs = []
     for family, _t, _p, _c, sockaddr in infos:
         ip = ipaddress.ip_address(sockaddr[0])
@@ -218,7 +235,7 @@ def _client_hello_sni(body: bytes) -> str:
         if kind in seen:
             raise ValueError("duplicate TLS extension")
         seen.add(kind)
-        if kind == 0xfe0d:
+        if kind in ENCRYPTED_HELLO_EXTENSIONS:
             raise ValueError("encrypted ClientHello not allowed")
         if kind == 0:
             # Exactly one host_name entry; no unknown types or second names.
@@ -412,6 +429,62 @@ def serve_unix(path: str, allow: tuple[str, ...], ready=None) -> None:
         threading.Thread(target=run, daemon=True).start()
 
 
+def lock_down() -> None:
+    """Give up privileges the proxy never needs.
+
+    Resolving names, connecting out and serving one Unix socket need no
+    capabilities. Dropping them, plus no-new-privileges and the dumpable flag,
+    keeps a flaw here from reaching the rest of the container.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    class _Header(ctypes.Structure):
+        _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
+
+    class _Data(ctypes.Structure):
+        _fields_ = [("effective", ctypes.c_uint32),
+                    ("permitted", ctypes.c_uint32),
+                    ("inheritable", ctypes.c_uint32)]
+
+    if libc.prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0:
+        raise SystemExit("egress proxy: cannot clear ambient capabilities")
+    # Bounding-set drops need CAP_SETPCAP, so they come before the sets below.
+    # A process that already holds no capabilities cannot prune the bounding
+    # set and does not need to: with an empty permitted set and
+    # no-new-privileges it can never gain one.
+    bounded = True
+    for cap in range(0, 64):
+        if libc.prctl(PR_CAPBSET_READ, cap, 0, 0, 0) != 1:
+            continue
+        if libc.prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0:
+            bounded = False
+            break
+    header = _Header(_LINUX_CAPABILITY_VERSION_3, 0)
+    data = (_Data * 2)()
+    if libc.capset(ctypes.byref(header), data) != 0:
+        raise SystemExit("egress proxy: cannot clear capabilities")
+    if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        raise SystemExit("egress proxy: cannot set no-new-privileges")
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise SystemExit("egress proxy: cannot clear the dumpable flag")
+    if libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise SystemExit("egress proxy: dumpable flag did not clear")
+    expected = {"CapInh": 0, "CapPrm": 0, "CapEff": 0, "CapAmb": 0}
+    if bounded:
+        expected["CapBnd"] = 0
+    seen = {}
+    with open("/proc/self/status", encoding="ascii") as f:
+        for line in f:
+            field, _, value = line.partition(":")
+            if field in expected:
+                seen[field] = int(value.strip(), 16)
+            elif field == "NoNewPrivs":
+                seen[field] = int(value.strip())
+    if seen != {**expected, "NoNewPrivs": 1}:
+        raise SystemExit("egress proxy: privileges did not drop")
+    log({"event": "privileges-dropped", "bounding-set-emptied": bounded})
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--socket", required=True)
@@ -419,6 +492,7 @@ def main(argv=None) -> int:
                    help="allowlisted DNS suffix (repeatable)")
     a = p.parse_args(argv)
     allow = normalize_suffixes(a.allow or DEFAULT_ALLOW)
+    lock_down()
     serve_unix(a.socket, allow)
     return 0
 

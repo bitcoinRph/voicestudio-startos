@@ -169,9 +169,17 @@ class LiveSocket(unittest.TestCase):
     def test_allowed_name_resolving_to_private_address_refused(self):
         # DNS rebinding / poisoned answer: an allowlisted name must not reach LAN.
         for ip in ["127.0.0.1", "10.0.3.1", "192.168.1.1", "100.64.0.1", "fd00:3::1", "::1"]:
-            self.answers["huggingface.co"] = ip
+            self.answers["huggingface.co."] = ip
             r = self.ask(b"CONNECT huggingface.co:443 HTTP/1.1\r\n\r\n")
             self.assertTrue(r.startswith(b"HTTP/1.1 403"), (ip, r))
+
+    def test_allowed_names_are_resolved_fully_qualified(self):
+        # A resolver search domain must not be able to answer for another zone.
+        self.resolved.clear()
+        self.answers["huggingface.co."] = "10.0.3.1"
+        r = self.ask(b"CONNECT huggingface.co:443 HTTP/1.1\r\n\r\n")
+        self.assertTrue(r.startswith(b"HTTP/1.1 403"), r)
+        self.assertEqual(self.resolved, ["huggingface.co."])
 
     def test_garbage_and_oversized_heads(self):
         self.assertTrue(self.ask(b"\x16\x03\x01garbage\r\n\r\n").startswith(b"HTTP/1.1 400"))
@@ -268,6 +276,12 @@ class TLSGate(unittest.TestCase):
                 0, b"\x00\x10\x01\x00\x0dhuggingface.co"))),
             "ech-after-sni": tls_record(client_hello(extensions=sni + extension(0xfe0d, b"\x00"))),
             "ech-before-sni": tls_record(client_hello(extensions=extension(0xfe0d, b"") + sni)),
+            "esni-legacy": tls_record(client_hello(extensions=sni + extension(0xffce, b"\x00"))),
+            "ech-draft-08": tls_record(client_hello(extensions=sni + extension(0xfe08, b"\x00"))),
+            "ech-draft-09": tls_record(client_hello(extensions=sni + extension(0xfe09, b"\x00"))),
+            "ech-draft-0a": tls_record(client_hello(extensions=sni + extension(0xfe0a, b"\x00"))),
+            "ech-draft-0b": tls_record(client_hello(extensions=sni + extension(0xfe0b, b"\x00"))),
+            "ech-draft-0c": tls_record(client_hello(extensions=sni + extension(0xfe0c, b"\x00"))),
             "extension-truncated": tls_record(client_hello(extensions=sni + b"\x00")),
             "extension-length": tls_record(client_hello(extensions=sni + b"\x00\x15\xff\xff")),
             "sni-list-length": tls_record(client_hello(extensions=extension(

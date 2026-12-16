@@ -14,7 +14,11 @@ grants root every capability scoped to the container's user namespace).
      ENETUNREACH before the application starts.
   4. Remove network/namespace/chroot/mknod escape capabilities from every
      capability set, set no-new-privileges and verify them before exec.
-  5. Start the application and relay:
+  5. Make this process non-dumpable. It still holds the service container's
+     sockets, and the application runs as the same user; without this the
+     application could take those sockets with pidfd_getfd and reach the
+     network directly.
+  6. Start the application and relay:
        outer listener  -> 127.0.0.1:<app-port>, from source <app-source>
        127.0.0.1:<proxy-port> -> Unix socket of the allowlisting proxy
 
@@ -42,6 +46,8 @@ import threading
 CLONE_NEWNET = 0x40000000
 PR_CAPBSET_READ = 23
 PR_CAPBSET_DROP = 24
+PR_GET_DUMPABLE = 3
+PR_SET_DUMPABLE = 4
 PR_SET_NO_NEW_PRIVS = 38
 PR_CAP_AMBIENT = 47
 PR_CAP_AMBIENT_CLEAR_ALL = 4
@@ -63,6 +69,10 @@ PROBE_ADDR_V6 = ("2001:db8::1", 443, 0, 0)
 MAX_INBOUND_CLIENTS = 128
 MAX_EGRESS_RELAYS = 96
 RELAY_IDLE_TIMEOUT = 300
+# An inbound client that sends nothing must not hold a slot for the idle
+# timeout: that would let anyone on the LAN exhaust the relay before the
+# application ever authenticates them.
+INBOUND_FIRST_BYTE_TIMEOUT = 20
 
 class _CapHeader(ctypes.Structure):
     _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
@@ -214,6 +224,23 @@ def parse_hostport(value: str) -> tuple[str, int]:
     return host.strip("[]"), int(port)
 
 
+def hide_from_children() -> None:
+    """Stop the application from taking this process's sockets.
+
+    The relay keeps the service container's listening and accepted sockets,
+    which still have a route out. The application runs as the same user with
+    the same capability sets, so without this it can read them straight out of
+    this process with pidfd_open plus pidfd_getfd, or through /proc/<pid>/fd.
+    A non-dumpable process can only be inspected with CAP_SYS_PTRACE, which the
+    application does not have, whatever kernel.yama.ptrace_scope is set to.
+    """
+    if _libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise JailError("cannot clear the dumpable flag")
+    # /proc/<pid>/status has no dumpable field; prctl is the only readback.
+    if _libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise JailError("dumpable flag did not clear")
+
+
 def outer_listener(value: str) -> socket.socket:
     host, port = parse_hostport(value)
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -257,6 +284,12 @@ def splice(a: socket.socket, b: socket.socket) -> None:
 def relay_inbound(conn: socket.socket, app_port: int, source: str) -> None:
     up = None
     try:
+        # Wait for the client's first byte before spending an upstream
+        # connection or a long idle timeout on it.
+        conn.settimeout(INBOUND_FIRST_BYTE_TIMEOUT)
+        if not conn.recv(1, socket.MSG_PEEK):
+            conn.close()
+            return
         up = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         up.settimeout(5)
         up.bind((source, 0))
@@ -313,10 +346,11 @@ def main(argv=None) -> int:
         egress.bind(("127.0.0.1", a.proxy_port))
         egress.listen(256)
         drop_bounding_caps()
+        hide_from_children()
     except (OSError, JailError) as e:
         log(f"refusing to start the application: {e}")
         return 70
-    log(f"jail ready: netns {netns_id()} interfaces {interfaces()}")
+    log(f"jail ready: netns {netns_id()} interfaces {interfaces()} dumpable 0")
 
     env = dict(os.environ)
     proxy_url = f"http://127.0.0.1:{a.proxy_port}"
