@@ -4,9 +4,11 @@ import { apiPort } from './utils'
 //
 // VoiceStudio runs inside a network namespace that has only loopback
 // (assets/egress/netjail.py). Its one way out is an allowlisting CONNECT
-// proxy in a separate subcontainer (assets/egress/egress_proxy.py). Neither
-// HF_ENDPOINT, the Settings mirror, nor the setup wizard can widen that: a
-// request to any other host is refused by name or has no route at all.
+// proxy in a separate subcontainer (assets/egress/egress_proxy.py).
+// HF_ENDPOINT, saved Settings and the setup wizard cannot widen the route:
+// direct sockets have no route and non-allowlisted CONNECT names are refused.
+// The TLS SNI must also match the CONNECT host. This is a host-routing guard,
+// not proof of encrypted HTTP Host headers or content provenance.
 
 /** Where `assets/egress` is mounted, read-only, in both subcontainers. */
 export const egressAssetsDir = '/opt/startos-egress'
@@ -35,6 +37,25 @@ export const egressAllowlist = ['huggingface.co', 'hf.co'] as const
 export const upstreamEntrypoint = ['python3', 'backend/docker_entrypoint.py']
 export const upstreamWorkdir = '/app'
 
+/** The SDK reads this exact image metadata path for useEntrypoint(). */
+export const assertUpstreamImageConfig = (metadata: unknown): void => {
+  if (!metadata || typeof metadata !== 'object')
+    throw new Error('VoiceStudio image configuration is missing')
+  const config = metadata as { entrypoint?: unknown; cmd?: unknown }
+  const entrypoint = config.entrypoint
+  if (
+    !Array.isArray(entrypoint) ||
+    entrypoint.length !== upstreamEntrypoint.length ||
+    !entrypoint.every((item, i) => item === upstreamEntrypoint[i])
+  )
+    throw new Error('VoiceStudio image entrypoint changed; refusing to start')
+  if (
+    config.cmd != null &&
+    (!Array.isArray(config.cmd) || config.cmd.length !== 0)
+  )
+    throw new Error('VoiceStudio image command changed; refusing to start')
+}
+
 export const proxyCommand = (): [string, ...string[]] => [
   'python3',
   '-I',
@@ -49,7 +70,7 @@ export const jailCommand = (): [string, ...string[]] => [
   '-I',
   `${egressAssetsDir}/netjail.py`,
   '--listen',
-  `[::]:${apiPort}`,
+  `0.0.0.0:${apiPort}`,
   '--app-port',
   String(apiPort),
   '--app-source',

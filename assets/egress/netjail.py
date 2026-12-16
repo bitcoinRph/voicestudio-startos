@@ -6,14 +6,14 @@ grants root every capability scoped to the container's user namespace).
   1. Bind the public listener(s) in the service container's network namespace.
      A socket keeps the namespace it was created in.
   2. unshare(CLONE_NEWNET): from here on this process, and everything it
-     starts, lives in a fresh namespace that has only a loopback interface,
-     no route and no resolver.
+     starts, lives in a fresh namespace with loopback and no route. Kernel-
+     created tunnel interfaces are allowed only if down, unaddressed and
+     unrouted.
   3. Bring loopback up, open the egress listener (127.0.0.1:<proxy-port>)
      and prove fail-closed: a connect to a TEST-NET-1 address must fail with
      ENETUNREACH before the application starts.
-  4. Drop CAP_SYS_ADMIN, CAP_NET_ADMIN, CAP_NET_RAW and CAP_SYS_PTRACE from
-     the bounding set, so the application cannot setns() back into the
-     container's namespace or reconfigure its own.
+  4. Remove network/namespace/chroot/mknod escape capabilities from every
+     capability set, set no-new-privileges and verify them before exec.
   5. Start the application and relay:
        outer listener  -> 127.0.0.1:<app-port>, from source <app-source>
        127.0.0.1:<proxy-port> -> Unix socket of the allowlisting proxy
@@ -42,15 +42,37 @@ import threading
 CLONE_NEWNET = 0x40000000
 PR_CAPBSET_READ = 23
 PR_CAPBSET_DROP = 24
+PR_SET_NO_NEW_PRIVS = 38
+PR_CAP_AMBIENT = 47
+PR_CAP_AMBIENT_CLEAR_ALL = 4
+_LINUX_CAPABILITY_VERSION_3 = 0x20080522
 CAP_NET_ADMIN = 12
 CAP_NET_RAW = 13
+CAP_SYS_CHROOT = 18
 CAP_SYS_PTRACE = 19
 CAP_SYS_ADMIN = 21
-DROP_CAPS = (CAP_SYS_ADMIN, CAP_NET_ADMIN, CAP_NET_RAW, CAP_SYS_PTRACE)
+CAP_MKNOD = 27
+DROP_CAPS = (CAP_SYS_ADMIN, CAP_NET_ADMIN, CAP_NET_RAW,
+             CAP_SYS_PTRACE, CAP_SYS_CHROOT, CAP_MKNOD)
 SIOCGIFFLAGS = 0x8913
+SIOCGIFADDR = 0x8915
 SIOCSIFFLAGS = 0x8914
 IFF_UP = 0x1
 PROBE_ADDR = ("192.0.2.1", 443)  # TEST-NET-1 (RFC 5737): never routed
+PROBE_ADDR_V6 = ("2001:db8::1", 443, 0, 0)
+MAX_INBOUND_CLIENTS = 128
+MAX_EGRESS_RELAYS = 96
+RELAY_IDLE_TIMEOUT = 300
+
+class _CapHeader(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
+
+class _CapData(ctypes.Structure):
+    _fields_ = [("effective", ctypes.c_uint32),
+                ("permitted", ctypes.c_uint32),
+                ("inheritable", ctypes.c_uint32)]
+
+_CapDataPair = _CapData * 2
 
 _libc = ctypes.CDLL(None, use_errno=True)
 
@@ -93,30 +115,98 @@ def loopback_up() -> None:
         s.close()
 
 
+def _no_route(family: int, address: tuple, allowed_errors: tuple[int, ...]) -> None:
+    with socket.socket(family, socket.SOCK_STREAM) as s:
+        s.settimeout(2)
+        try:
+            s.connect(address)
+        except OSError as e:
+            if e.errno not in allowed_errors:
+                raise JailError(f"probe {family} failed with {e.errno}, expected no route")
+        else:
+            raise JailError(f"probe {family} connected: namespace has a route")
+
+
 def assert_fail_closed() -> None:
     names = interfaces()
-    if names != ["lo"]:
-        raise JailError(f"namespace has interfaces other than lo: {names}")
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(2)
+    if "lo" not in names:
+        raise JailError("namespace has no loopback interface")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for name in names:
+            if name == "lo":
+                continue
+            encoded = name.encode("ascii")
+            if len(encoded) > 15:
+                raise JailError("interface name too long")
+            ifr = struct.pack("16sH14x", encoded, 0)
+            flags = struct.unpack("16sH14x", fcntl.ioctl(s, SIOCGIFFLAGS, ifr))[1]
+            if flags & IFF_UP:
+                raise JailError(f"unexpected interface up: {name}")
+            try:
+                fcntl.ioctl(s, SIOCGIFADDR, ifr)
+            except OSError as e:
+                if e.errno != errno.EADDRNOTAVAIL:
+                    raise JailError(f"unexpected interface address probe error: {e.errno}")
+            else:
+                raise JailError(f"unexpected IPv4 address on: {name}")
+    with open("/proc/self/net/if_inet6", encoding="ascii") as f:
+        if any(line.split()[-1] != "lo" for line in f if line.strip()):
+            raise JailError("unexpected IPv6 interface address")
+    with open("/proc/self/net/route", encoding="ascii") as f:
+        if any(line.split()[0] != "lo" for line in f.readlines()[1:] if line.strip()):
+            raise JailError("unexpected IPv4 route")
+    with open("/proc/self/net/ipv6_route", encoding="ascii") as f:
+        if any(line.split()[-1] != "lo" for line in f if line.strip()):
+            raise JailError("unexpected IPv6 route")
+    _no_route(socket.AF_INET, PROBE_ADDR, (errno.ENETUNREACH,))
+    # When IPv6 is disabled, EAFNOSUPPORT is as fail-closed as no route.
     try:
-        s.connect(PROBE_ADDR)
+        _no_route(socket.AF_INET6, PROBE_ADDR_V6,
+                  (errno.ENETUNREACH, errno.EAFNOSUPPORT))
     except OSError as e:
-        if e.errno != errno.ENETUNREACH:
-            raise JailError(f"probe connect failed with {e.errno}, expected ENETUNREACH")
-    else:
-        raise JailError("probe connect succeeded: namespace has a route")
-    finally:
-        s.close()
+        if e.errno != errno.EAFNOSUPPORT:
+            raise
 
 
 def drop_bounding_caps() -> None:
+    """Remove escape powers from every capability set before starting the app."""
+    if _libc.prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0:
+        raise JailError("cannot clear ambient capabilities")
+    hdr = _CapHeader(_LINUX_CAPABILITY_VERSION_3, 0)
+    data = _CapDataPair()
+    if _libc.capget(ctypes.byref(hdr), data) != 0:
+        raise JailError("cannot read process capabilities")
+    for cap in DROP_CAPS:
+        word, bit = divmod(cap, 32)
+        mask = ~(1 << bit) & 0xFFFFFFFF
+        data[word].effective &= mask
+        data[word].permitted &= mask
+        data[word].inheritable &= mask
+    if _libc.capset(ctypes.byref(hdr), data) != 0:
+        raise JailError("cannot clear effective/permitted/inheritable capabilities")
     for cap in DROP_CAPS:
         if _libc.prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0:
             e = ctypes.get_errno()
             raise JailError(f"cannot drop capability {cap}: {os.strerror(e)}")
         if _libc.prctl(PR_CAPBSET_READ, cap, 0, 0, 0) != 0:
             raise JailError(f"capability {cap} still in bounding set")
+    if _libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        raise JailError("cannot set no-new-privileges")
+    forbidden = sum(1 << cap for cap in DROP_CAPS)
+    found = set()
+    with open("/proc/self/status", encoding="ascii") as f:
+        for line in f:
+            field, _, value = line.partition(":")
+            if field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+                found.add(field)
+                if int(value.strip(), 16) & forbidden:
+                    raise JailError(f"forbidden capability remains in {field}")
+            elif field == "NoNewPrivs":
+                found.add(field)
+                if value.strip() != "1":
+                    raise JailError("no-new-privileges did not persist")
+    if found != {"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb", "NoNewPrivs"}:
+        raise JailError("cannot verify all capability sets")
 
 
 def parse_hostport(value: str) -> tuple[str, int]:
@@ -137,6 +227,9 @@ def outer_listener(value: str) -> socket.socket:
 
 
 def splice(a: socket.socket, b: socket.socket) -> None:
+    a.settimeout(RELAY_IDLE_TIMEOUT)
+    b.settimeout(RELAY_IDLE_TIMEOUT)
+
     def one_way(src, dst):
         try:
             while True:
@@ -162,21 +255,29 @@ def splice(a: socket.socket, b: socket.socket) -> None:
 
 
 def relay_inbound(conn: socket.socket, app_port: int, source: str) -> None:
+    up = None
     try:
         up = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        up.settimeout(5)
         up.bind((source, 0))
         up.connect(("127.0.0.1", app_port))
     except OSError:
+        if up is not None:
+            up.close()
         conn.close()
         return
     splice(conn, up)
 
 
 def relay_egress(conn: socket.socket, proxy_socket: str) -> None:
+    up = None
     try:
         up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        up.settimeout(5)
         up.connect(proxy_socket)
     except OSError:
+        if up is not None:
+            up.close()
         conn.close()
         return
     splice(conn, up)
@@ -258,17 +359,30 @@ def main(argv=None) -> int:
     for s in outer:
         sel.register(s, selectors.EVENT_READ, "in")
     sel.register(egress, selectors.EVENT_READ, "out")
+    slots = {"in": threading.BoundedSemaphore(MAX_INBOUND_CLIENTS),
+             "out": threading.BoundedSemaphore(MAX_EGRESS_RELAYS)}
     while True:
         for key, _ in sel.select():
             try:
                 conn, _addr = key.fileobj.accept()
             except OSError:
                 continue
+            slot = slots[key.data]
+            if not slot.acquire(blocking=False):
+                conn.close()
+                continue
             if key.data == "in":
                 target, args = relay_inbound, (conn, a.app_port, a.app_source)
             else:
                 target, args = relay_egress, (conn, a.proxy_socket)
-            threading.Thread(target=target, args=args, daemon=True).start()
+
+            def run(task=target, values=args, token=slot):
+                try:
+                    task(*values)
+                finally:
+                    token.release()
+
+            threading.Thread(target=run, daemon=True).start()
 
 
 if __name__ == "__main__":

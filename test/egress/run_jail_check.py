@@ -61,7 +61,7 @@ def scenario_main(a, work):
     env = dict(os.environ, HF_HUB_DISABLE_TELEMETRY="1")
     jail = subprocess.Popen(
         ["unshare", "-Ur", SYS_PY, "-I", os.path.join(ASSETS, "netjail.py"),
-         "--listen", f"[::]:{port}", "--app-port", "3900", "--proxy-socket", sock,
+         "--listen", f"0.0.0.0:{port}", "--app-port", "3900", "--proxy-socket", sock,
          "--", a.venv_python, "-I", os.path.join(HERE, "probe_app.py"), "--port", "3900",
          "--out", out, "--upstream", a.upstream, "--cache", os.path.join(work, "hf-cache"),
          "--serve-seconds", "240"],

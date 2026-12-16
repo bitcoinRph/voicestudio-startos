@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
+  assertUpstreamImageConfig,
   egressAllowlist,
   egressSocket,
   jailCommand,
@@ -29,7 +30,7 @@ test('the jail wraps the unchanged upstream entrypoint', () => {
   const cmd = jailCommand()
   const sep = cmd.indexOf('--')
   assert.deepEqual(cmd.slice(sep + 1), upstreamEntrypoint)
-  assert.equal(cmd[cmd.indexOf('--listen') + 1], `[::]:${apiPort}`)
+  assert.equal(cmd[cmd.indexOf('--listen') + 1], `0.0.0.0:${apiPort}`)
   assert.equal(cmd[cmd.indexOf('--app-port') + 1], String(apiPort))
   assert.equal(cmd[cmd.indexOf('--proxy-socket') + 1], egressSocket)
   assert.ok(cmd.slice(0, sep).includes('-I'))
@@ -50,9 +51,27 @@ test('the upstream entrypoint matches the pinned Dockerfile contract', () => {
   ])
 })
 
+test('image metadata rejects a changed entrypoint or added CMD', () => {
+  assert.doesNotThrow(() =>
+    assertUpstreamImageConfig({ entrypoint: upstreamEntrypoint, cmd: null }),
+  )
+  for (const metadata of [
+    null,
+    {},
+    { entrypoint: ['/bin/sh'] },
+    { entrypoint: upstreamEntrypoint, cmd: ['--unsafe'] },
+  ]) {
+    assert.throws(() => assertUpstreamImageConfig(metadata))
+  }
+  assert.match(
+    read('startos/main.ts'),
+    /readFile\('\/media\/startos\/images\/voicestudio\.json'/,
+  )
+})
+
 test('main.ts runs VoiceStudio only through the jail, after the proxy', () => {
   const main = read('startos/main.ts')
-  assert.ok(!main.includes('useEntrypoint'), 'no unjailed entrypoint')
+  assert.doesNotMatch(main, /\bsdk\.useEntrypoint\(/, 'no unjailed entrypoint')
   assert.match(main, /exec: \{ command: jailCommand\(\), env \}/)
   assert.match(main, /requires: \['egress-proxy'\]/)
   assert.match(
@@ -68,6 +87,12 @@ test('main.ts runs VoiceStudio only through the jail, after the proxy', () => {
     !main.includes('egressRunSubpath'),
     'no socket alias in writable models',
   )
+})
+
+test('runtime egress socket is excluded from package backups', () => {
+  const backup = read('startos/backups.ts')
+  assert.match(backup, /sdk\.Backups\.ofVolumes\('main', 'public'\)/)
+  assert.ok(!backup.includes("'egress'"))
 })
 
 test('the Python proxy policy suite passes', () => {

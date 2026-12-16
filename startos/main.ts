@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises'
 import {
+  assertUpstreamImageConfig,
   egressAssetsDir,
   egressRunDir,
   jailCommand,
@@ -18,6 +20,13 @@ import { sdk } from './sdk'
 import { apiPort, configDir, dataDir, mainHostId, modelsDir } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
+  // useEntrypoint() reads the same metadata path in the pinned SDK. Since the
+  // jail replaces that SDK helper, refuse unknown upstream startup commands.
+  assertUpstreamImageConfig(
+    JSON.parse(
+      await readFile('/media/startos/images/voicestudio.json', 'utf8'),
+    ),
+  )
   // Init generates the key on install, so it is only missing if the file was
   // removed by hand. Without it VoiceStudio would serve every LAN client
   // unauthenticated, so refuse to start.
@@ -130,7 +139,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
         // "starting"; a startup that upstream reports as failed, or one that
         // outlasts the window, shows as a failure.
         gracePeriod: 300_000,
-        fn: (signal) => checkHealth(signal),
+        fn: (signal) => checkHealth(signal, apiKey),
       },
       requires: ['egress-proxy'],
     })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { interpretHealth } from '../startos/health'
+import { checkHealth, interpretHealth } from '../startos/health'
 
 test('200 ok is ready and names the version, device and engine', () => {
   const r = interpretHealth(
@@ -30,6 +30,40 @@ test('a startup that upstream reports as failed is a failure with its reason', (
   )
   assert.equal(r.result, 'failure')
   assert.match(r.message ?? '', /disk full/)
+})
+
+test('the relayed startup progress request authenticates and shows a real failure', async () => {
+  const prior = globalThis.fetch
+  const seen: { path: string; auth: string | null }[] = []
+  const key = 'synthetic-key-not-a-real-credential'
+  globalThis.fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    seen.push({
+      path,
+      auth: new Headers(init?.headers).get('Authorization'),
+    })
+    return path === '/health'
+      ? Response.json(
+          { status: 'starting', label: 'database' },
+          { status: 503 },
+        )
+      : Response.json(
+          { status: 'failed', error: { message: 'database unavailable' } },
+          { status: 200 },
+        )
+  }
+  try {
+    const result = await checkHealth(new AbortController().signal, key)
+    assert.equal(result.result, 'failure')
+    assert.match(result.message ?? '', /database unavailable/)
+    assert.ok(!(result.message ?? '').includes(key))
+    assert.deepEqual(seen, [
+      { path: '/health', auth: null },
+      { path: '/startup/progress', auth: `Bearer ${key}` },
+    ])
+  } finally {
+    globalThis.fetch = prior
+  }
 })
 
 test('no answer, or an answer that is not VoiceStudio, is a failure', () => {

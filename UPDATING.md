@@ -22,8 +22,10 @@ Upstream's source is not in this repository. Where a step names an upstream file
    - `backend/main.py`: the `/health` and `/startup/progress` answers that `startos/health.ts` reads.
    - `backend/core/browser_guard.py`, `backend/core/csrf.py`, `backend/mcp_server.py`: how `OMNIVOICE_ALLOWED_ORIGINS` and `OMNIVOICE_MCP_ALLOWED_HOSTS` are used.
    - `backend/core/config.py`, `backend/core/user_env.py`, `backend/services/sidecar_install.py`, `deploy/Dockerfile`: every path the app writes. A path outside the mounts is lost at each restart.
+   - `deploy/Dockerfile`: compare its **actual** ENTRYPOINT, WORKDIR and command with `upstreamEntrypoint` and `upstreamWorkdir` in `startos/egress.ts`. The jail must refuse unknown entrypoints rather than launch a different command. Recheck the pinned image's own config in the hosted build.
+   - Endpoint discovery, setup wizard raw probes, URL downloads and cloud-provider clients: the egress jail/proxy must still block every non-allowlisted route, including any new updater and indirect transport.
    - This repository's `skills/`: compare each skill with the new version's routes and MCP tools.
-5. Run `npm ci && npm run check && npm test`, then build: push the branch and let `.github/workflows/build.yml` build it.
+5. Run `npm ci && npm run check && npm test` and `python3 -I -m unittest discover -s test/egress -p 'test_*.py' -v`, then build: push the branch and let `.github/workflows/build.yml` build it. A namespace test on a generic CI runner is not native StartOS acceptance.
 6. Install the result on a StartOS server and check: Web UI login with the key, one speech generation, one transcription, the MCP endpoint from an agent, and HyperFrames' `voicestudio_status`.
 
 Bump the StartOS revision (`X.Y.Z:1`, `:2`, …) for package-only changes.
