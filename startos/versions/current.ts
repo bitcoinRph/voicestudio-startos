@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '0.6.1:0',
+  version: '0.6.1:1',
   releaseNotes: {
     en_US:
-      'VoiceStudio 0.6.1. The health check now shows the startup step and reports a failed startup. Engines you install and the Hugging Face mirror setting survive a restart. Services built with the current StartOS SDK can reach the MCP server.',
+      'Copy or supply an API key in the masked action input before saving. Action results and agent templates contain no credentials. Existing keys and the dependent-service file contract are preserved. Defaults to the official Hugging Face endpoint with automatic selection disabled. Not a domain ban: upstream can still probe a community mirror; see the installation warning.',
     es_ES:
-      'VoiceStudio 0.6.1. La comprobación de estado muestra ahora el paso de inicio e informa de un inicio fallido. Los motores que instales y el ajuste del espejo de Hugging Face se conservan tras un reinicio. Los servicios creados con el SDK actual de StartOS pueden acceder al servidor MCP.',
+      'Copia o introduce una clave de API en la entrada oculta antes de guardar. Los resultados y las plantillas no contienen credenciales. Se conservan las claves existentes y el contrato para servicios dependientes. Usa por defecto Hugging Face oficial sin selección automática. No bloquea dominios: upstream aún puede sondear un espejo comunitario; consulta la advertencia de instalación.',
     de_DE:
-      'VoiceStudio 0.6.1. Die Zustandsprüfung zeigt jetzt den Startschritt und meldet einen fehlgeschlagenen Start. Installierte Engines und die Einstellung für den Hugging-Face-Spiegel bleiben nach einem Neustart erhalten. Dienste, die mit dem aktuellen StartOS-SDK gebaut wurden, erreichen den MCP-Server.',
+      'Kopieren oder setzen Sie vor dem Speichern einen API-Schlüssel im maskierten Eingabefeld. Ergebnisse und Vorlagen enthalten keine Zugangsdaten. Bestehende Schlüssel und die Dateischnittstelle für abhängige Dienste bleiben erhalten. Standard ist Hugging Face ohne automatische Auswahl. Keine Domainsperre: Upstream kann einen Community-Spiegel prüfen; siehe Installationswarnung.',
     pl_PL:
-      'VoiceStudio 0.6.1. Kontrola stanu pokazuje teraz etap uruchamiania i zgłasza nieudane uruchomienie. Zainstalowane silniki i ustawienie serwera lustrzanego Hugging Face pozostają po restarcie. Usługi zbudowane za pomocą aktualnego SDK StartOS mogą łączyć się z serwerem MCP.',
+      'Skopiuj lub wpisz klucz API w maskowanym polu przed zapisaniem. Wyniki i szablony nie zawierają danych uwierzytelniających. Istniejące klucze i kontrakt pliku dla zależnych usług pozostają bez zmian. Domyślnie oficjalny Hugging Face bez automatycznego wyboru. To nie blokada domen: upstream nadal może sprawdzać serwer społecznościowy; zobacz ostrzeżenie instalacji.',
     fr_FR:
-      "VoiceStudio 0.6.1. Le contrôle d'état affiche désormais l'étape de démarrage et signale un démarrage échoué. Les moteurs installés et le réglage du miroir Hugging Face sont conservés après un redémarrage. Les services créés avec le SDK StartOS actuel peuvent joindre le serveur MCP.",
+      'Copiez ou saisissez une clé API dans le champ masqué avant de sauvegarder. Les résultats et modèles ne contiennent aucun identifiant secret. Les clés existantes et le contrat de fichier des services dépendants sont préservés. Hugging Face officiel par défaut, sans sélection automatique. Ce n’est pas un blocage de domaines : upstream peut encore sonder un miroir communautaire ; voir l’avertissement d’installation.',
   },
   migrations: {
     up: async ({ effects }) => {},

@@ -78,6 +78,8 @@ Environment set by `startos/main.ts`:
 | -------------------------------- | ---------------------------------------------------------------------- |
 | `OMNIVOICE_API_KEY`              | from `credentials.json`                                                |
 | `OMNIVOICE_SERVER_MODE`          | `1`                                                                    |
+| `HF_ENDPOINT`                    | `https://huggingface.co` (official endpoint default) |
+| `OMNIVOICE_HF_ENDPOINT_MODE`      | `manual` (disables upstream automatic endpoint racing) |
 | `OMNIVOICE_ALLOWED_ORIGINS`      | `app://voicestudio` + the origin of every address StartOS publishes    |
 | `OMNIVOICE_MCP_ALLOWED_HOSTS`    | every published hostname, `startos.internal` and the OS bridge IP, each as `h` and `h:*` |
 | `OMNIVOICE_DATA_DIR`, `HF_HOME`, `TORCH_HOME`, `XDG_CACHE_HOME`, `OMNIVOICE_ENGINES_DIR`, `UV_PYTHON_INSTALL_DIR`, `UV_CACHE_DIR`, `CUDA_CACHE_PATH` | see volume table |
@@ -89,19 +91,26 @@ The StartOS proxy connects to the container from the bridge, so VoiceStudio sees
 
 Outbound: VoiceStudio downloads models from Hugging Face, ffmpeg helpers and engine packages when the owner installs them, plus the update and gallery calls upstream documents. Dubbing translation defaults to Google unless the caller chooses a local provider (Argos, NLLB).
 
+### Domain-policy limitation: installation blocker
+
+The package sets the official Hugging Face endpoint and disables automatic mirror selection. **This is not an egress/domain ban.** Upstream v0.6.1 still probes `hf-mirror.com` in `backend/api/routers/setup/wizard.py` when the official endpoint is unreachable, even in manual mode. `backend/core/user_env.py` can override `HF_ENDPOINT` from saved settings, and `PUT /hf-mirror` can choose a different endpoint during the session. The unchanged upstream image therefore cannot guarantee zero traffic to excluded platforms. Do not install or start this build on a server that prohibits those domains until upstream provides an enforced policy or separately approved network egress enforcement is verified. Disabling automatic selection alone does not satisfy that policy. No model download, licence acceptance, or live-server validation is implied by the package tests.
+
 ## Installation and First-Run Flow
 
 1. Init generates a 40-character key into `credentials.json` and seeds `store.json`.
 2. The daemon starts. `/health` answers 503 with the startup step until upstream's deferred startup ends, then 200.
-3. The owner runs **API Key**, logs in to the Web UI, and completes upstream's first-run setup (model download, licence acceptance, optional Hugging Face token).
+3. In the trusted StartOS UI, the owner opens **API Key**, copies the proposed key from its masked input (or supplies a strong key), then saves it. Saving replaces the bootstrap key and restarts VoiceStudio. Opening/cancelling the form changes nothing. No installed key is read or prefilled, and no key is returned in the action result.
+4. The owner logs in to the Web UI with the copied key and completes first-run setup (model download, licence acceptance, optional Hugging Face token). The package accepts no licence.
 
 ## Actions
 
 | Action             | id               | Input                    | Result                                                                     |
 | ------------------ | ---------------- | ------------------------ | -------------------------------------------------------------------------- |
-| API Key            | `api-key`        | `rotate` toggle          | Shows the key; rotation rewrites `credentials.json` and restarts the service |
-| Connect AI Agents  | `connect-agents` | none                     | MCP URL, `/v1` base URL, configs for Claude Code, Codex, Hermes Agent, OpenClaw (masked, contain the key) |
+| API Key            | `api-key`        | required masked `apiKey` text, generated default/button | Persists the submitted key; confirmation only (`result: null`) |
+| Connect AI Agents  | `connect-agents` | none                     | MCP URL, `/v1` base URL, configs for Claude Code, Codex, Hermes Agent, OpenClaw (public templates with `YOUR_VOICESTUDIO_API_KEY` placeholders only) |
 | Usage Analytics    | `analytics`      | `analyticsAllowed` toggle | Writes `store.json`; restarts the service                                  |
+
+The `api-key` action contract changes in **0.6.1:1**: `{ rotate: boolean }` is no longer accepted, and action results never return keys. Automation must not scrape actions for credentials. Existing installed keys remain unchanged on upgrade/init and when the input form is opened or cancelled. If the owner retained the current key, it still works; if not, copy and save a replacement in the trusted UI. A custom replacement must be 32–128 ASCII letters/digits/underscores/hyphens. Updating external clients is required after rotation; same-server dependents re-read the unchanged `public/credentials.json` contract on restart. Treat input submissions as secret-bearing; do not run or log this action via a CLI/agent.
 
 ## Tasks
 
@@ -135,7 +144,7 @@ arch: [x86_64]   # CPU; NVIDIA GPU used when present
 host_id: main
 internal_port: 3900
 interfaces: { ui: /, api: /, openai_compatible: /v1, mcp: /mcp/ }
-auth: "Authorization: Bearer <apiKey>"   # apiKey from action api-key or public/credentials.json
+auth: "Authorization: Bearer <apiKey>"   # owner copies masked action INPUT; dependents read public/credentials.json
 volumes: { main: backed-up, public: backed-up, models: not-backed-up }
 actions: [api-key, connect-agents, analytics]
 health: GET /health   # 503 {status: starting} until ready, then 200 {status: ok}
