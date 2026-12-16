@@ -4,15 +4,15 @@ export const current = VersionInfo.of({
   version: '0.6.1:2',
   releaseNotes: {
     en_US:
-      'Run VoiceStudio behind a fail-closed network jail and a Hugging Face-only proxy. Other sites and direct connections are blocked, including community mirrors and cloud providers. Some optional engine installs and URL dubbing will not work. API keys stay out of action results and agent templates.',
+      'Run VoiceStudio in a fail-closed network jail with a proxy limited to Hugging Face CONNECT and matching TLS server names. Direct connections, community mirrors and other named sites are blocked. Encrypted content and model publishers are not inspected. Optional engine installs and URL dubbing may not work. API keys stay out of action results and agent templates.',
     es_ES:
-      'VoiceStudio usa una red aislada y un proxy que solo permite Hugging Face. Se bloquean las conexiones directas y otros sitios, incluidos espejos y proveedores en la nube. Algunas instalaciones de motores y el doblaje desde URL no funcionarán. Las claves no aparecen en los resultados ni las plantillas.',
+      'VoiceStudio usa una red aislada y un proxy que comprueba el nombre del túnel y de TLS para Hugging Face. Se bloquean las conexiones directas y otros sitios nombrados. No inspecciona el contenido cifrado ni quién publicó el modelo. Algunas instalaciones de motores y el doblaje desde URL no funcionarán. Las claves no aparecen en resultados ni plantillas.',
     de_DE:
-      'VoiceStudio läuft in einem isolierten Netzwerk mit einem Proxy nur für Hugging Face. Direkte Verbindungen und andere Websites, auch Spiegel und Cloud-Dienste, sind gesperrt. Manche Engine-Installationen und URL-Synchronisationen funktionieren nicht. Schlüssel erscheinen nicht in Ergebnissen oder Vorlagen.',
+      'VoiceStudio läuft in einem isolierten Netzwerk. Der Proxy prüft Tunnel- und TLS-Servernamen für Hugging Face. Direkte Verbindungen und andere benannte Seiten sind gesperrt. Verschlüsselte Inhalte und Herausgeber der Modelle werden nicht geprüft. Manche Engine-Installationen und URL-Synchronisationen funktionieren nicht. Schlüssel erscheinen nicht in Ergebnissen oder Vorlagen.',
     pl_PL:
-      'VoiceStudio działa w odizolowanej sieci z proxy tylko dla Hugging Face. Połączenia bezpośrednie i inne witryny, w tym serwery lustrzane i usługi w chmurze, są blokowane. Niektóre instalacje silników i dubbing z URL nie zadziałają. Klucze nie trafiają do wyników ani szablonów.',
+      'VoiceStudio działa w odizolowanej sieci. Proxy sprawdza nazwę tunelu i serwera TLS dla Hugging Face. Połączenia bezpośrednie i inne nazwane witryny są blokowane. Zaszyfrowana treść i wydawcy modeli nie są sprawdzani. Niektóre instalacje silników i dubbing z URL nie zadziałają. Klucze nie trafiają do wyników ani szablonów.',
     fr_FR:
-      'VoiceStudio utilise un réseau isolé et un proxy limité à Hugging Face. Les connexions directes et les autres sites, dont les miroirs et services cloud, sont bloqués. Certains moteurs et le doublage depuis une URL ne fonctionneront pas. Les clés restent hors des résultats et modèles.',
+      'VoiceStudio utilise un réseau isolé. Le proxy vérifie les noms du tunnel et du serveur TLS pour Hugging Face. Les connexions directes et les autres sites nommés sont bloqués. Le contenu chiffré et les éditeurs des modèles ne sont pas vérifiés. Certains moteurs et le doublage depuis une URL ne fonctionneront pas. Les clés restent hors des résultats et modèles.',
   },
   migrations: {
     up: async ({ effects }) => {},
