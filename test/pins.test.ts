@@ -22,7 +22,7 @@ test('the package version is the pinned upstream release', () => {
 })
 
 test('the built manifest keeps the contract dependents rely on', () => {
-  assert.equal(manifest.version, '0.6.1:2')
+  assert.equal(manifest.version, '0.6.1:3')
   assert.equal(manifest.id, 'voicestudio')
   assert.deepEqual([...manifest.volumes].sort(), [
     'egress',
@@ -31,6 +31,39 @@ test('the built manifest keeps the contract dependents rely on', () => {
     'public',
   ])
   assert.deepEqual(manifest.images.voicestudio.arch, ['x86_64'])
+})
+
+test('the PocketTTS layer installs only hash-pinned wheels and replaces nothing', () => {
+  const pins = read('image/requirements-pockettts.txt')
+    .split('\n')
+    .filter((line) => line.trim() && !line.startsWith('#'))
+    .join('\n')
+    .replace(/\s*\\\n\s*/g, ' ')
+    .split('\n')
+  assert.deepEqual(
+    pins.map((line) => line.split('==')[0]),
+    ['pocket-tts', 'beartype'],
+  )
+  for (const line of pins)
+    assert.match(line, /^[a-z-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$/, line)
+
+  const dockerfile = read('Dockerfile')
+  const installs = dockerfile.match(/pip install[^&]*/g) ?? []
+  assert.equal(installs.length, 1, 'one install step')
+  for (const flag of [
+    '--no-deps',
+    '--require-hashes',
+    '--only-binary :all:',
+    '-r /tmp/pockettts/requirements-pockettts.txt',
+  ])
+    assert.ok(installs[0].includes(flag), flag)
+  // The guard runs in the same layer, so a broken engine fails the build.
+  assert.match(
+    dockerfile,
+    /&& python3 -I \/tmp\/pockettts\/check_pockettts\.py/,
+  )
+  // The build context must hold both files.
+  assert.doesNotMatch(read('.dockerignore'), /^image\/?$/m)
 })
 
 test('every string has every translation', async () => {

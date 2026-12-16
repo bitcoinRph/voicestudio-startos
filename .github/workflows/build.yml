@@ -1,9 +1,19 @@
 name: Build
 
 # Builds the StartOS .s9pk. The package wraps the image that upstream
-# VoiceStudio publishes, so the build pulls that image and packs it.
+# VoiceStudio publishes, so the build pulls that image, adds the PocketTTS
+# layer (Dockerfile) and packs it.
 on:
   workflow_dispatch:
+    inputs:
+      deliver_assets:
+        description: Upload the built package to a private draft release (needs expected_sha)
+        type: boolean
+        default: false
+      expected_sha:
+        description: Full 40-character commit this run must build (fails if the branch moved)
+        type: string
+        default: ''
   pull_request:
     paths-ignore: ['*.md', 'skills/**']
   push:
@@ -63,6 +73,10 @@ jobs:
       - name: Fail-closed egress policy and namespace checks
         run: python3 -I -m unittest discover -s test/egress -p 'test_*.py' -v
 
+      # The guard that the image build runs after it adds PocketTTS.
+      - name: PocketTTS build guard
+        run: python3 -I -m unittest discover -s test/image -p 'test_*.py' -v
+
       # FORMAT is a no-op here: `npm run check` already failed on drift, and
       # the build must pack the files as committed.
       - name: Build x86_64
@@ -90,3 +104,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  # A GitHub release asset may not exceed 2 GiB and the package is about
+  # 5 GiB. This job splits it into parts and leaves a private draft
+  # prerelease. The owner reassembles the parts, checks SHA256SUMS and
+  # sideloads the result. The key is the throwaway key of the build job, so
+  # this is a test delivery and not a signed stable release.
+  deliver:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.deliver_assets
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check the built commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "expected_sha must be 40 hex characters"; exit 1; }
+          [ "$EXPECTED_SHA" = "$GITHUB_SHA" ] || { echo "the branch moved: built $GITHUB_SHA, expected $EXPECTED_SHA"; exit 1; }
+
+      - name: Download the built package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name voicestudio_x86_64 --dir pkg
+
+      - name: Split and checksum
+        working-directory: pkg
+        run: |
+          ls -l
+          sha256sum voicestudio_x86_64.s9pk | tee ../SHA256SUMS
+          split -b 1900M -d -a 1 voicestudio_x86_64.s9pk voicestudio_x86_64.s9pk.part
+          rm voicestudio_x86_64.s9pk
+          sha256sum voicestudio_x86_64.s9pk.part* | tee -a ../SHA256SUMS
+          ls -l
+
+      - name: Create the private draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="rc-$GITHUB_SHA"
+          cat > notes.md <<'NOTES'
+          Test delivery of the VoiceStudio StartOS package. It is signed with a throwaway key.
+
+          The package is larger than 2 GiB, so it comes in parts. To rebuild it:
+
+          ```bash
+          cat voicestudio_x86_64.s9pk.part* > voicestudio_x86_64.s9pk
+          sha256sum -c --ignore-missing SHA256SUMS
+          ```
+
+          Then sideload `voicestudio_x86_64.s9pk` in StartOS.
+          NOTES
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --title "Release candidate ${GITHUB_SHA:0:12}" --notes-file notes.md
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" pkg/voicestudio_x86_64.s9pk.part* SHA256SUMS
