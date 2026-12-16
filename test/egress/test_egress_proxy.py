@@ -181,6 +181,54 @@ class LiveSocket(unittest.TestCase):
         self.assertTrue(r.startswith(b"HTTP/1.1 403"), r)
         self.assertEqual(self.resolved, ["huggingface.co."])
 
+    def test_names_other_operators_serve_are_refused(self):
+        # Under the allowed suffixes, but not served by Hugging Face itself.
+        self.resolved.clear()
+        for host in ep.DENY_NAMES:
+            r = self.ask(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+            self.assertTrue(r.startswith(b"HTTP/1.1 403"), (host, r))
+        self.assertEqual(self.resolved, [])
+
+    def test_a_trickled_request_cannot_hold_a_slot_open(self):
+        """The head has one absolute deadline, not a per-byte timeout.
+
+        A client that keeps sending a byte inside the timeout resets a per-byte
+        timeout forever, so the proxy must give up at a fixed point instead.
+        """
+        trickle, gap = 3.0, 0.1
+        with mock.patch.object(ep, "HEAD_TIMEOUT", 0.5):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+                c.connect(self.path)
+                c.settimeout(0.01)
+                started = time.monotonic()
+                ended = 0.0
+                while time.monotonic() - started < trickle and not ended:
+                    try:
+                        c.sendall(b"X")
+                        if c.recv(64):
+                            ended = time.monotonic()
+                    except TimeoutError:
+                        pass
+                    except OSError:
+                        ended = time.monotonic()
+                    time.sleep(gap)
+        self.assertTrue(ended, "the proxy never gave up on the request")
+        self.assertLess(ended - started, trickle / 2)
+
+    def test_a_refusal_is_served_while_every_tunnel_slot_is_taken(self):
+        # The readiness probe only asks for a refusal, so it must never starve.
+        tunnels = threading.BoundedSemaphore(1)
+        self.assertTrue(tunnels.acquire(blocking=False))
+        client, proxy = socket.socketpair()
+        with client, proxy:
+            client.settimeout(5)
+            worker = threading.Thread(target=ep.handle, args=(proxy, ALLOW, tunnels))
+            worker.start()
+            client.sendall(b"CONNECT denied.invalid:443 HTTP/1.1\r\n\r\n")
+            self.assertTrue(client.recv(64).startswith(b"HTTP/1.1 403"))
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+
     def test_garbage_and_oversized_heads(self):
         self.assertTrue(self.ask(b"\x16\x03\x01garbage\r\n\r\n").startswith(b"HTTP/1.1 400"))
         r = self.ask(b"CONNECT huggingface.co:443 HTTP/1.1\r\n" + b"X: y\r\n" * 2000 + b"\r\n")

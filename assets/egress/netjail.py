@@ -43,11 +43,17 @@ import struct
 import sys
 import threading
 
+# ``python3 -I`` drops the script's own directory from sys.path. Add back only
+# this file's directory: the read-only assets mount, which holds relay.py.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import relay  # noqa: E402
+
 CLONE_NEWNET = 0x40000000
 PR_CAPBSET_READ = 23
 PR_CAPBSET_DROP = 24
 PR_GET_DUMPABLE = 3
 PR_SET_DUMPABLE = 4
+PR_SET_PDEATHSIG = 1
 PR_SET_NO_NEW_PRIVS = 38
 PR_CAP_AMBIENT = 47
 PR_CAP_AMBIENT_CLEAR_ALL = 4
@@ -66,13 +72,13 @@ SIOCSIFFLAGS = 0x8914
 IFF_UP = 0x1
 PROBE_ADDR = ("192.0.2.1", 443)  # TEST-NET-1 (RFC 5737): never routed
 PROBE_ADDR_V6 = ("2001:db8::1", 443, 0, 0)
-MAX_INBOUND_CLIENTS = 128
-MAX_EGRESS_RELAYS = 96
+MAX_INBOUND_CLIENTS = 256
+MAX_EGRESS_RELAYS = 48  # At or below the proxy's own client limit.
 RELAY_IDLE_TIMEOUT = 300
 # An inbound client that sends nothing must not hold a slot for the idle
 # timeout: that would let anyone on the LAN exhaust the relay before the
 # application ever authenticates them.
-INBOUND_FIRST_BYTE_TIMEOUT = 20
+INBOUND_FIRST_BYTE_TIMEOUT = 10
 
 class _CapHeader(ctypes.Structure):
     _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
@@ -224,7 +230,7 @@ def parse_hostport(value: str) -> tuple[str, int]:
     return host.strip("[]"), int(port)
 
 
-def hide_from_children() -> None:
+def hide_from_children() -> int:
     """Stop the application from taking this process's sockets.
 
     The relay keeps the service container's listening and accepted sockets,
@@ -237,8 +243,10 @@ def hide_from_children() -> None:
     if _libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         raise JailError("cannot clear the dumpable flag")
     # /proc/<pid>/status has no dumpable field; prctl is the only readback.
-    if _libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0:
+    dumpable = _libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0)
+    if dumpable != 0:
         raise JailError("dumpable flag did not clear")
+    return dumpable
 
 
 def outer_listener(value: str) -> socket.socket:
@@ -254,31 +262,8 @@ def outer_listener(value: str) -> socket.socket:
 
 
 def splice(a: socket.socket, b: socket.socket) -> None:
-    a.settimeout(RELAY_IDLE_TIMEOUT)
-    b.settimeout(RELAY_IDLE_TIMEOUT)
-
-    def one_way(src, dst):
-        try:
-            while True:
-                data = src.recv(65536)
-                if not data:
-                    break
-                dst.sendall(data)
-        except OSError:
-            pass
-        finally:
-            for s, how in ((dst, socket.SHUT_WR), (src, socket.SHUT_RD)):
-                try:
-                    s.shutdown(how)
-                except OSError:
-                    pass
-
-    t = threading.Thread(target=one_way, args=(b, a), daemon=True)
-    t.start()
-    one_way(a, b)
-    t.join()
-    a.close()
-    b.close()
+    """Relay both ways; only a connection idle in *both* directions times out."""
+    relay.pump(a, b, RELAY_IDLE_TIMEOUT)
 
 
 def relay_inbound(conn: socket.socket, app_port: int, source: str) -> None:
@@ -346,11 +331,12 @@ def main(argv=None) -> int:
         egress.bind(("127.0.0.1", a.proxy_port))
         egress.listen(256)
         drop_bounding_caps()
-        hide_from_children()
+        dumpable = hide_from_children()
     except (OSError, JailError) as e:
         log(f"refusing to start the application: {e}")
         return 70
-    log(f"jail ready: netns {netns_id()} interfaces {interfaces()} dumpable 0")
+    log(f"jail ready: netns {netns_id()} interfaces {interfaces()} "
+        f"dumpable {dumpable}")
 
     env = dict(os.environ)
     proxy_url = f"http://127.0.0.1:{a.proxy_port}"
@@ -359,9 +345,16 @@ def main(argv=None) -> int:
         env[k] = proxy_url
     env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1,::1"
 
+    parent = os.getpid()
     child = os.fork()
     if child == 0:
         try:
+            # If StartOS kills the launcher, the app must not outlive it and
+            # meet a second copy of itself on the same database at restart.
+            if _libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+                raise JailError("cannot set the parent-death signal")
+            if os.getppid() != parent:
+                raise JailError("the launcher exited before the app started")
             for s in outer + [egress]:
                 s.close()
             if a.cwd:

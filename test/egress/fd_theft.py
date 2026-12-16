@@ -30,7 +30,6 @@ def main() -> int:
     libc.syscall.restype = ctypes.c_long
     ppid = os.getppid()
     result = {
-        "ppid_dumpable": status_field(ppid, "Dumpable"),
         "self_capeff": status_field(os.getpid(), "CapEff"),
         "stolen": [],
         "errnos": [],

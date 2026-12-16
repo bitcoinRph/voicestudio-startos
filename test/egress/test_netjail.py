@@ -5,6 +5,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -52,9 +53,10 @@ class NativeJailCheck(unittest.TestCase):
     def test_application_cannot_take_the_relay_parents_sockets(self):
         """The parent still holds sockets with a route; it must be unreadable.
 
-        The theft itself only proves the fix where kernel.yama.ptrace_scope is
-        0, so this also requires the launcher's own dumpable readback. Keeping
-        both means a host that blocks ptrace anyway cannot make it pass.
+        Where kernel.yama.ptrace_scope is 1, pidfd_getfd fails whatever the
+        launcher does, but reading the parent's descriptors through /proc does
+        not, so that assertion still catches a missing fix. The logged value is
+        the launcher's own prctl readback, not a fixed string.
         """
         self.assertTrue(FD_THEFT.is_file())
         done = subprocess.run(
@@ -70,6 +72,40 @@ class NativeJailCheck(unittest.TestCase):
         self.assertNotEqual(result["errnos"], [], result)
         self.assertEqual(result["proc_fd_reads"], [], result)
         self.assertNotEqual(result["proc_fd_errnos"], [], result)
+
+    def test_a_killed_launcher_takes_the_application_with_it(self):
+        """Otherwise a restart meets a second VoiceStudio on one database."""
+        workdir = tempfile.TemporaryDirectory()
+        self.addCleanup(workdir.cleanup)
+        marker = Path(workdir.name) / "pid"
+        child = (
+            "import os, pathlib, time;"
+            f"pathlib.Path({str(marker)!r}).write_text(str(os.getpid()));"
+            "time.sleep(60)"
+        )
+        launcher = subprocess.Popen(
+            ["unshare", "-Urn", "/usr/bin/python3", "-I", str(JAIL),
+             "--listen", "127.0.0.1:0", "--app-port", "3900",
+             "--proxy-socket", "/nonexistent-qa-only", "--",
+             sys.executable, "-I", "-c", child],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(launcher.kill)
+        for stream in (launcher.stdout, launcher.stderr):
+            if stream is not None:
+                self.addCleanup(stream.close)
+        deadline = time.monotonic() + 15
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(marker.exists(), "the app never started")
+        app = int(marker.read_text())
+        launcher.kill()
+        launcher.wait(10)
+        for _ in range(100):
+            if not Path(f"/proc/{app}").exists():
+                break
+            time.sleep(0.1)
+        self.assertFalse(Path(f"/proc/{app}").exists(),
+                         "the application outlived the killed launcher")
 
 
 class InboundRelay(unittest.TestCase):
@@ -164,6 +200,22 @@ class ProxyLockdown(unittest.TestCase):
             self.assertEqual(int(fields[name], 16), 0, name)
         self.assertEqual(fields["NoNewPrivs"], "1")
         self.assertEqual(fields["dumpable"], 0)
+
+    def test_main_locks_down_before_it_serves(self):
+        script = (
+            "import json,sys;"
+            f"sys.path.insert(0, {str(PROXY.parent)!r});"
+            "import egress_proxy;"
+            "order=[];"
+            "egress_proxy.lock_down=lambda: order.append('lock_down');"
+            "egress_proxy.serve_unix=lambda *a, **k: order.append('serve');"
+            "egress_proxy.main(['--socket','/nonexistent-qa-only']);"
+            "print(json.dumps(order))"
+        )
+        done = subprocess.run([sys.executable, "-I", "-c", script], text=True,
+                              capture_output=True, timeout=20, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout.strip()), ["lock_down", "serve"])
 
 
 if __name__ == "__main__":

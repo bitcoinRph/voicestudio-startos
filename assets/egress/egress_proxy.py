@@ -33,7 +33,19 @@ import sys
 import threading
 import time
 
+# ``python3 -I`` drops the script's own directory from sys.path. Add back only
+# this file's directory: the read-only assets mount, which holds relay.py.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import relay  # noqa: E402
+
 DEFAULT_ALLOW = ("huggingface.co", "hf.co")
+# Names under those suffixes that Hugging Face does not serve itself, or that
+# forward requests to other operators. Refused before the allowlist.
+DENY_NAMES = (
+    "discuss.huggingface.co",   # Discourse hosting
+    "status.huggingface.co",    # third-party status hosting
+    "router.huggingface.co",    # forwards inference to third-party providers
+)
 ALLOWED_PORTS = frozenset({443})
 MAX_HEAD = 8192
 HEAD_TIMEOUT = 10.0
@@ -43,7 +55,8 @@ MAX_TLS_RECORD = 16384
 MAX_TLS_HELLO = 65536  # Includes the four-byte handshake header.
 MAX_TLS_BUFFER = 131072  # Also bounds record overhead under fragmentation.
 IDLE_TIMEOUT = 300.0
-MAX_CLIENTS = 64
+MAX_CLIENTS = 256  # Request readers; each is bounded by HEAD_TIMEOUT.
+MAX_TUNNELS = 64  # Established tunnels, which can live for IDLE_TIMEOUT.
 # Encrypted/Encrypted-draft ClientHello and the legacy ESNI codepoint: the
 # real server name would then be hidden from this check.
 ENCRYPTED_HELLO_EXTENSIONS = frozenset(range(0xfe08, 0xfe0e)) | {0xffce}
@@ -144,6 +157,8 @@ def decide(method: str, host: str | None, port: int | None, allow: tuple[str, ..
         return False, "ip-literal", None
     if not valid_dns_name(name):
         return False, "invalid-name", None
+    if name in DENY_NAMES:
+        return False, "not-hugging-face-operated", name
     for suffix in allow:
         if name == suffix or name.endswith("." + suffix):
             return True, "allowlisted", name
@@ -179,9 +194,15 @@ def _reply(conn: socket.socket, status: str) -> None:
 
 
 def _read_head(conn: socket.socket) -> bytes:
-    conn.settimeout(HEAD_TIMEOUT)
+    # One absolute deadline: a client trickling bytes must not be able to keep
+    # resetting the timeout and hold a slot open.
+    deadline = time.monotonic() + HEAD_TIMEOUT
     buf = b""
     while b"\r\n\r\n" not in buf:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request head deadline")
+        conn.settimeout(remaining)
         chunk = conn.recv(1024)
         if not chunk:
             raise ValueError("eof before end of head")
@@ -299,32 +320,14 @@ def _read_client_hello(conn: socket.socket, expected_name: str) -> bytes:
 
 
 def pipe(a: socket.socket, b: socket.socket) -> None:
-    def one_way(src, dst):
-        try:
-            while True:
-                data = src.recv(65536)
-                if not data:
-                    break
-                dst.sendall(data)
-        except OSError:
-            pass
-        finally:
-            for s, how in ((dst, socket.SHUT_WR), (src, socket.SHUT_RD)):
-                try:
-                    s.shutdown(how)
-                except OSError:
-                    pass
-
-    a.settimeout(IDLE_TIMEOUT)
-    b.settimeout(IDLE_TIMEOUT)
-    t = threading.Thread(target=one_way, args=(b, a), daemon=True)
-    t.start()
-    one_way(a, b)
-    t.join()
+    """Only a tunnel idle in *both* directions times out: a long download is
+    quiet upstream-to-client for minutes and must not be cut."""
+    relay.pump(a, b, IDLE_TIMEOUT)
 
 
-def handle(conn: socket.socket, allow: tuple[str, ...]) -> None:
+def handle(conn: socket.socket, allow: tuple[str, ...], tunnels=None) -> None:
     upstream = None
+    held = False
     try:
         try:
             head = _read_head(conn)
@@ -340,6 +343,14 @@ def handle(conn: socket.socket, allow: tuple[str, ...]) -> None:
                  "host": (host or "")[:255], "port": port})
             _reply(conn, "403 Forbidden")
             return
+        # Policy answers above need no slot, so a flood of tunnels can never
+        # starve the readiness probe, which only asks for a refusal.
+        if tunnels is not None:
+            if not tunnels.acquire(blocking=False):
+                log({"decision": "deny", "reason": "too-many-tunnels", "host": name})
+                _reply(conn, "503 Service Unavailable")
+                return
+            held = True
         try:
             addrs = resolve_global(name, port)
         except PermissionError as e:
@@ -381,6 +392,8 @@ def handle(conn: socket.socket, allow: tuple[str, ...]) -> None:
         upstream.sendall(hello)
         pipe(conn, upstream)
     finally:
+        if held and tunnels is not None:
+            tunnels.release()
         for s in (conn, upstream):
             if s is not None:
                 try:
@@ -413,6 +426,7 @@ def serve_unix(path: str, allow: tuple[str, ...], ready=None) -> None:
     if ready is not None:
         ready.set()
     slots = threading.BoundedSemaphore(MAX_CLIENTS)
+    tunnels = threading.BoundedSemaphore(MAX_TUNNELS)
     while True:
         conn, _ = srv.accept()
         if not slots.acquire(blocking=False):
@@ -422,7 +436,7 @@ def serve_unix(path: str, allow: tuple[str, ...], ready=None) -> None:
 
         def run(c=conn):
             try:
-                handle(c, allow)
+                handle(c, allow, tunnels)
             finally:
                 slots.release()
 

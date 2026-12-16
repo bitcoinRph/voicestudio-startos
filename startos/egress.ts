@@ -29,7 +29,10 @@ export const jailInboundSource = '127.0.0.2'
 /**
  * DNS suffixes the proxy admits (label boundary). Hugging Face's own
  * domains: huggingface.co, and hf.co for its CDN and Xet storage
- * (us.aws.cdn.hf.co, cas-server.xethub.hf.co, ...). Nothing else.
+ * (us.aws.cdn.hf.co, cas-server.xethub.hf.co, ...). Nothing else. Names under
+ * those suffixes that other companies serve, or that forward requests to
+ * other inference providers (discuss., status., router.), are refused by name
+ * in assets/egress/egress_proxy.py.
  */
 export const egressAllowlist = ['huggingface.co', 'hf.co'] as const
 
