@@ -12,8 +12,11 @@ Policy (fail closed):
   * an allowed name is resolved here (the client cannot choose the address)
     and every resolved address must be globally routable.
 
-The proxy cannot see inside TLS: it decides by the CONNECT name and the
-address it resolved itself, not by SNI or Host header.
+Before forwarding any client bytes, the proxy requires a bounded, plaintext
+TLS ClientHello with one valid lowercase SNI exactly matching the normalized
+CONNECT name, and no Encrypted ClientHello extension. It does not decrypt TLS
+or inspect HTTP Host or content: SNI matching is not a complete domain/content
+guarantee.
 """
 
 from __future__ import annotations
@@ -34,6 +37,10 @@ ALLOWED_PORTS = frozenset({443})
 MAX_HEAD = 8192
 HEAD_TIMEOUT = 10.0
 CONNECT_TIMEOUT = 15.0
+TLS_HELLO_TIMEOUT = 10.0
+MAX_TLS_RECORD = 16384
+MAX_TLS_HELLO = 65536  # Includes the four-byte handshake header.
+MAX_TLS_BUFFER = 131072  # Also bounds record overhead under fragmentation.
 IDLE_TIMEOUT = 300.0
 MAX_CLIENTS = 64
 
@@ -70,7 +77,7 @@ def valid_dns_name(host: str) -> bool:
     if not host or len(host) > 253:
         return False
     labels = host.split(".")
-    return all(_LABEL.match(label) for label in labels)
+    return all(_LABEL.fullmatch(label) for label in labels)
 
 
 def is_ip_literal(host: str) -> bool:
@@ -171,6 +178,109 @@ def _read_head(conn: socket.socket) -> bytes:
     return head
 
 
+def _client_hello_sni(body: bytes) -> str:
+    """Parse length-delimited ClientHello fields, rejecting ambiguous names."""
+    pos = 0
+
+    def take(length):
+        nonlocal pos
+        if pos + length > len(body):
+            raise ValueError("truncated ClientHello field")
+        value = body[pos:pos + length]
+        pos += length
+        return value
+
+    def number(width):
+        return int.from_bytes(take(width), "big")
+
+    if take(2) not in (b"\x03\x01", b"\x03\x02", b"\x03\x03"):
+        raise ValueError("invalid ClientHello version")
+    take(32)  # Random.
+    session_length = number(1)
+    if session_length > 32:
+        raise ValueError("invalid session id length")
+    take(session_length)
+    cipher_length = number(2)
+    if cipher_length < 2 or cipher_length % 2:
+        raise ValueError("invalid cipher suites length")
+    take(cipher_length)
+    compression_length = number(1)
+    if not compression_length or 0 not in take(compression_length):
+        raise ValueError("invalid compression methods")
+    extension_length = number(2)
+    if extension_length != len(body) - pos:
+        raise ValueError("invalid extensions length")
+    seen = set()
+    name = None
+    while pos < len(body):
+        kind, length = number(2), number(2)
+        value = take(length)
+        if kind in seen:
+            raise ValueError("duplicate TLS extension")
+        seen.add(kind)
+        if kind == 0xfe0d:
+            raise ValueError("encrypted ClientHello not allowed")
+        if kind == 0:
+            # Exactly one host_name entry; no unknown types or second names.
+            if (len(value) < 5 or int.from_bytes(value[:2], "big") != len(value) - 2
+                    or value[2] != 0
+                    or int.from_bytes(value[3:5], "big") != len(value) - 5):
+                raise ValueError("invalid server name list")
+            name = value[5:].decode("ascii")
+            if not valid_dns_name(name) or is_ip_literal(name):
+                raise ValueError("invalid SNI name")
+    if name is None:
+        raise ValueError("missing SNI")
+    return name
+
+
+def _read_client_hello(conn: socket.socket, expected_name: str) -> bytes:
+    """Quarantine complete TLS records until the first ClientHello is checked.
+
+    The absolute monotonic deadline cannot be extended by trickling bytes.
+    No bytes (including record headers) are sent upstream by this function.
+    """
+    deadline = time.monotonic() + TLS_HELLO_TIMEOUT
+    wire = bytearray()
+    hello = bytearray()
+
+    def read_exact(length):
+        if len(wire) + length > MAX_TLS_BUFFER:
+            raise ValueError("TLS buffer limit")
+        start = len(wire)
+        while len(wire) - start < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("TLS ClientHello deadline")
+            conn.settimeout(remaining)
+            chunk = conn.recv(length - (len(wire) - start))
+            if not chunk:
+                raise ValueError("truncated TLS ClientHello")
+            wire.extend(chunk)
+        return wire[start:]
+
+    while True:
+        header = read_exact(5)
+        if header[0] != 22 or header[1:3] not in (b"\x03\x01", b"\x03\x02", b"\x03\x03"):
+            raise ValueError("expected TLS handshake record")
+        length = int.from_bytes(header[3:5], "big")
+        if not 0 < length <= MAX_TLS_RECORD:
+            raise ValueError("invalid TLS record length")
+        hello.extend(read_exact(length))
+        if len(hello) < 4:
+            continue
+        hello_length = 4 + int.from_bytes(hello[1:4], "big")
+        if hello[0] != 1 or not 4 < hello_length <= MAX_TLS_HELLO:
+            raise ValueError("invalid ClientHello header or length")
+        if len(hello) < hello_length:
+            continue
+        if len(hello) != hello_length:
+            raise ValueError("extra data in ClientHello record")
+        if _client_hello_sni(bytes(hello[4:])) != expected_name:
+            raise ValueError("SNI does not match CONNECT name")
+        return bytes(wire)
+
+
 def pipe(a: socket.socket, b: socket.socket) -> None:
     def one_way(src, dst):
         try:
@@ -208,7 +318,7 @@ def handle(conn: socket.socket, allow: tuple[str, ...]) -> None:
             _reply(conn, "400 Bad Request")
             return
         allowed, reason, name = decide(method, host, port, allow)
-        if not allowed:
+        if not allowed or name is None:
             log({"decision": "deny", "reason": reason, "method": method,
                  "host": (host or "")[:255], "port": port})
             _reply(conn, "403 Forbidden")
@@ -241,8 +351,17 @@ def handle(conn: socket.socket, allow: tuple[str, ...]) -> None:
                  "detail": str(last)[:80]})
             _reply(conn, "502 Bad Gateway")
             return
-        log({"decision": "allow", "host": name, "port": port, "addr": chosen[0]})
         conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        try:
+            hello = _read_client_hello(conn, name)
+        except (ValueError, OSError) as e:
+            # The HTTP tunnel is already established: close, do not send an
+            # HTTP error inside TLS. The upstream has received no client bytes.
+            log({"decision": "deny", "reason": "tls-client-hello", "host": name,
+                 "detail": str(e)[:80]})
+            return
+        log({"decision": "allow", "host": name, "port": port, "addr": chosen[0]})
+        upstream.sendall(hello)
         pipe(conn, upstream)
     finally:
         for s in (conn, upstream):
