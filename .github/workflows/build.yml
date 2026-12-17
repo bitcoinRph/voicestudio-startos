@@ -58,6 +58,11 @@ jobs:
 
       - run: npm test
 
+      # Host-kernel check: the real unshare path must keep every escape cap
+      # cleared after exec. This is not a native StartOS acceptance test.
+      - name: Fail-closed egress policy and namespace checks
+        run: python3 -I -m unittest discover -s test/egress -p 'test_*.py' -v
+
       # FORMAT is a no-op here: `npm run check` already failed on drift, and
       # the build must pack the files as committed.
       - name: Build x86_64
