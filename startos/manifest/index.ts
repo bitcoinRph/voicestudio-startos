@@ -19,7 +19,8 @@ export const manifest = setupManifest({
   // main: voices, projects, dubs, database and store.json (backed up).
   // models: model weights and engine installs (re-downloadable, not backed up).
   // public: credentials.json, read by dependent services.
-  volumes: ['main', 'models', 'public'],
+  // egress: runtime proxy socket, not exposed through a writable app mount.
+  volumes: ['main', 'models', 'public', 'egress'],
   images: {
     voicestudio: {
       source: {

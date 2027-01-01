@@ -68,20 +68,24 @@ const base = `http://127.0.0.1:${apiPort}`
 const getJson = async <B>(
   path: string,
   signal: AbortSignal,
+  apiKey?: string,
 ): Promise<{ status: number; body: B | null }> => {
   const response = await fetch(`${base}${path}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    ...(apiKey ? { headers: { Authorization: `Bearer ${apiKey}` } } : {}),
   })
   const body = (await response.json().catch(() => null)) as B | null
   return { status: response.status, body }
 }
 
 /**
- * The daemon's `ready` check. It runs in the service's own network namespace,
- * so the request is a loopback one, which upstream never challenges.
+ * The daemon's `ready` check reaches upstream through the jail's inbound relay
+ * as 127.0.0.2. `/health` is public, but `/startup/progress` requires the same
+ * API key as every other non-loopback caller. Never include it in a result.
  */
 export const checkHealth = async (
   signal: AbortSignal,
+  apiKey: string,
 ): Promise<T.NamedHealthCheckResultKindInput> => {
   try {
     const health = await getJson<HealthBody>('/health', signal)
@@ -90,6 +94,7 @@ export const checkHealth = async (
     const progress = await getJson<ProgressBody>(
       '/startup/progress',
       signal,
+      apiKey,
     ).catch(() => null)
     return interpretHealth(health.status, health.body, progress?.body ?? null)
   } catch {
